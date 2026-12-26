@@ -1,0 +1,153 @@
+import SwiftUI
+
+/// The finished games, the latest first.
+struct HistoryView: View {
+    @Environment(Store.self) private var store
+    @Environment(Nav.self) private var nav
+
+    var body: some View {
+        NavigationStack(path: nav.path(.history)) {
+            List(store.past, id: \.index) { game in
+                NavigationLink(value: Page.past(game.index)) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: game.name).font(.headline)
+                            Text(verbatim: game.players.joined(separator: ", "))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Text(game.date, format: .dateTime.day().month().year())
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: game.kind.icon).foregroundStyle(store.accent)
+                    }
+                }
+            }
+            .overlay {
+                if store.past.isEmpty {
+                    ContentUnavailableView(
+                        "No finished games",
+                        systemImage: "clock",
+                        description: Text("The games you finish wait here to look at them play by play."))
+                }
+            }
+            .navigationTitle("History")
+            .pages()
+        }
+    }
+}
+
+/// A finished game: the slider goes through its plays, and the table shows
+/// how it stood after each one.
+struct PastGamePage: View {
+    @Environment(Store.self) private var store
+    @Environment(Nav.self) private var nav
+    let index: UInt32
+    /// How many plays are done; all of them until the slider moves.
+    @State private var step: Double?
+    @State private var deleting = false
+
+    var body: some View {
+        if let game = store.game(index) {
+            let plays = store.plays(index)
+            let shown = min(Int(step ?? Double(plays.count)), plays.count)
+            List {
+                Section {
+                    LabeledContent("Players") { Text(verbatim: game.players.joined(separator: ", ")) }
+                    LabeledContent("Date") { Text(game.date, format: .dateTime.day().month().year().hour().minute()) }
+                    LabeledContent("Length") {
+                        Text(Duration.seconds(Int64(game.length)), format: .units(allowed: [.hours, .minutes], width: .abbreviated))
+                    }
+                    if !game.note.isEmpty { Text(verbatim: game.note) }
+                }
+                if !plays.isEmpty {
+                    Section {
+                        Slider(
+                            value: Binding(get: { Double(shown) }, set: { step = $0 }),
+                            in: 0...Double(plays.count), step: 1
+                        ) {
+                            Text("Play")
+                        }
+                        if shown > 0 {
+                            PlayRow(game: game, play: plays[shown - 1])
+                        }
+                    } header: {
+                        Text("Play \(shown) of \(plays.count)")
+                    }
+                }
+                switch game.kind {
+                case .money: MoneyRows(game: game, plays: UInt32(shown))
+                case .resources: ResourceRows(game: game, plays: UInt32(shown))
+                case .detective: CardRows(game: game, plays: UInt32(shown))
+                }
+                Section {
+                    Button("Edit note", systemImage: "note.text") { nav.sheet = .note(index) }
+                    Button("Go on with this game", systemImage: "play") {
+                        if store.resume(index) {
+                            nav.close(.history)
+                            nav.tab = .game
+                        }
+                    }
+                    .disabled(store.current != nil)
+                    Button("Delete game", systemImage: "trash", role: .destructive) { deleting = true }
+                }
+            }
+            .navigationTitle(Text(verbatim: game.name))
+            .confirmationDialog("Delete this game?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete game", role: .destructive) {
+                    nav.back()
+                    store.delete(index)
+                }
+            } message: {
+                Text("All its plays are deleted. This can't be undone.")
+            }
+        }
+    }
+}
+
+/// A play, in one or a few lines.
+struct PlayRow: View {
+    let game: GameInfo
+    let play: PlayInfo
+
+    var body: some View {
+        switch play.detail {
+        case .moves(let transfers):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(transfers.enumerated()), id: \.offset) { _, t in
+                    HStack {
+                        Text(verbatim: "\(game.name(t.from)) → \(game.name(t.to))")
+                        Spacer()
+                        if game.kind == .resources {
+                            Image(systemName: Resource.icons[Int(t.resource)])
+                                .foregroundStyle(Resource.colors[Int(t.resource)])
+                        }
+                        Text(t.amount, format: .number).monospacedDigit().fontWeight(.semibold)
+                    }
+                }
+            }
+        case .suggestion(let number, let s):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "\(number). \(game.name(s.asker))").font(.headline)
+                Text(verbatim: [s.suspect, s.weapon, s.room].map(Card.name).joined(separator: ", "))
+                HStack(spacing: 6) {
+                    Image(systemName: "eye")
+                    if let shower = s.shower {
+                        Text(verbatim: game.name(shower) + (s.shown.map { ": " + Card.name($0) } ?? ""))
+                    } else {
+                        Text("Nobody")
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+        case .mark(let seat, let card, let mark):
+            HStack {
+                Text(verbatim: Card.name(card))
+                Spacer()
+                if let seat { Text(verbatim: game.name(seat)) } else { Text("Hidden") }
+                MarkSquare(mark: mark, numbers: [], size: 28)
+            }
+        }
+    }
+}

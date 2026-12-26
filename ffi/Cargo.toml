@@ -1,0 +1,21 @@
+[package]
+name = "igra-ffi"
+description = "The Rust side of the iPhone app: the core plus the logic the screens need, exposed to Swift with UniFFI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "igra_ffi"
+# staticlib: linked into the iPhone app. lib: for tests.
+crate-type = ["staticlib", "lib"]
+
+[[bin]]
+# Writes the Swift bindings.
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[dependencies]
+igra-core = { path = "../core" }
+uniffi = { version = "0.33", features = ["cli"] }

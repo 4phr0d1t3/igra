@@ -1,0 +1,14 @@
+[package]
+name = "igra-core"
+description = "Games, players and plays, what is worked out from them, and their local storage. No UI, no runtime dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+criterion = "0.7"
+
+[[bench]]
+name = "game"
+harness = false

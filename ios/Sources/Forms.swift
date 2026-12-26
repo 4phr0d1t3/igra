@@ -1,0 +1,291 @@
+import SwiftUI
+
+extension View {
+    /// Cancel and a green button that saves, for a form in a sheet.
+    func formButtons(save: LocalizedStringKey, ready: Bool, action: @escaping () -> Void) -> some View {
+        modifier(FormButtons(save: save, ready: ready, action: action))
+    }
+}
+
+private struct FormButtons: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    let save: LocalizedStringKey
+    let ready: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(save, action: action)
+                        .tint(.green)
+                        .disabled(!ready)
+                }
+            }
+            // Here too: the app's own waits behind this sheet.
+            .modifier(ErrorAlert())
+    }
+}
+
+/// Starts a game: what kind, who plays and with what.
+struct NewGameForm: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Entry: Identifiable {
+        let id = UUID()
+        var name = ""
+    }
+
+    @State private var kind = GameKind.money
+    @State private var name = ""
+    @State private var players = [Entry(), Entry(), Entry()]
+    @State private var start: UInt32 = 1500
+    @State private var hand: Set<UInt8> = []
+
+    /// How many cards a player can get: 18 dealt as evenly as they go.
+    private var fits: ClosedRange<Int> {
+        let n = max(players.count, 1)
+        return (18 / n)...((18 + n - 1) / n)
+    }
+
+    private var ready: Bool {
+        (kind.fewest...kind.most).contains(players.count)
+            && players.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+            && (kind != .detective || fits.contains(hand.count))
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Kind of game", selection: $kind) {
+                    ForEach(GameKind.all, id: \.self) { kind in
+                        Label { Text(kind.title) } icon: { Image(systemName: kind.icon) }.tag(kind)
+                    }
+                }
+                TextField("Name", text: $name, prompt: Text(kind.title))
+            } footer: {
+                Text(kind.about)
+            }
+            Section {
+                ForEach($players) { $player in
+                    TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
+                        .textContentType(.givenName)
+                }
+                .onDelete { if players.count - $0.count >= kind.fewest { players.remove(atOffsets: $0) } }
+                .onMove { players.move(fromOffsets: $0, toOffset: $1) }
+                if players.count < kind.most {
+                    Button("Add player", systemImage: "plus") { players.append(Entry()) }
+                }
+            } header: {
+                Text("Players")
+            } footer: {
+                Text("You first, then the rest in turn order.")
+            }
+            if kind == .money {
+                Section {
+                    LabeledContent("Money to start") {
+                        TextField("Money to start", value: $start, format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            if kind == .detective {
+                ForEach(Card.groups, id: \.cards) { group in
+                    Section {
+                        ForEach(group.cards, id: \.self) { card in
+                            Toggle(isOn: Binding(
+                                get: { hand.contains(card) },
+                                set: { if $0 { hand.insert(card) } else { hand.remove(card) } })
+                            ) {
+                                Text(verbatim: Card.name(card))
+                            }
+                        }
+                    } header: {
+                        Text(group.title)
+                    } footer: {
+                        if group.cards == Card.rooms { Text("Turn on the cards in your hand.") }
+                    }
+                }
+            }
+        }
+        .onAppear(perform: remember)
+        .onChange(of: kind) {
+            while players.count < kind.fewest { players.append(Entry()) }
+            if players.count > kind.most { players.removeLast(players.count - kind.most) }
+        }
+        .navigationTitle("New game")
+        .formButtons(save: "Start", ready: ready) {
+            let named = name.trimmingCharacters(in: .whitespaces)
+            let game = NewGame(
+                kind: kind,
+                name: named.isEmpty ? String(localized: kind.title) : named,
+                players: players.map(\.name),
+                start: start,
+                hand: Data(hand.sorted()))
+            if store.add(game) { dismiss() }
+        }
+    }
+
+    /// The same people as last time.
+    private func remember() {
+        guard let last = store.games.first else { return }
+        players = last.players.map { Entry(name: $0) }
+        kind = last.kind
+    }
+}
+
+/// Who gives, who gets and how much; with resources, also what is given in
+/// return.
+struct TransferForm: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let index: UInt32
+
+    private enum Side: Hashable {
+        case bank
+        /// Every player but the other side.
+        case everyone
+        case seat(UInt8)
+    }
+
+    @State private var from: Side
+    @State private var to: Side
+    @State private var amount: UInt32?
+    @State private var resource: UInt8 = 0
+    @State private var trading = false
+    @State private var returned: UInt8 = 1
+    @State private var returnedAmount: UInt32 = 1
+    @FocusState private var typing: Bool
+
+    init(index: UInt32, from: UInt8?) {
+        self.index = index
+        _from = State(initialValue: from.map(Side.seat) ?? .bank)
+        _to = State(initialValue: from == nil ? .seat(0) : .bank)
+    }
+
+    var body: some View {
+        Form {
+            if let game = store.game(index) {
+                Section {
+                    side("From", $from, game)
+                    side("To", $to, game)
+                    Button("Swap", systemImage: "arrow.up.arrow.down") { (from, to) = (to, from) }
+                }
+                if game.kind == .money {
+                    Section {
+                        TextField("Amount", value: $amount, format: .number)
+                            .keyboardType(.numberPad)
+                            .font(.largeTitle.weight(.semibold))
+                            .monospacedDigit()
+                            .focused($typing)
+                    }
+                } else {
+                    Section {
+                        ResourcePicker(resource: $resource)
+                        Stepper(value: Binding(get: { amount ?? 1 }, set: { amount = $0 }), in: 1...99) {
+                            LabeledContent("Amount") { Text(amount ?? 1, format: .number) }
+                        }
+                    }
+                    Section {
+                        Toggle("In return", isOn: $trading)
+                        if trading {
+                            ResourcePicker(resource: $returned)
+                            Stepper(value: $returnedAmount, in: 1...99) {
+                                LabeledContent("Amount") { Text(returnedAmount, format: .number) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { typing = store.game(index)?.kind == .money }
+        .navigationTitle("New transfer")
+        .formButtons(save: "Save", ready: !transfers.isEmpty) {
+            if store.transfer(transfers, in: index) { dismiss() }
+        }
+    }
+
+    private func side(_ title: LocalizedStringKey, _ side: Binding<Side>, _ game: GameInfo) -> some View {
+        Picker(title, selection: side) {
+            Text("Bank").tag(Side.bank)
+            ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag(Side.seat($0)) }
+            Text("Everyone").tag(Side.everyone)
+        }
+    }
+
+    /// What is written, as moves; none while it is not one.
+    private var transfers: [Transfer] {
+        guard let game = store.game(index), from != to else { return [] }
+        let amount = amount ?? (game.kind == .resources ? 1 : 0)
+        guard amount > 0 else { return [] }
+        var moves = pairs(game).map { Transfer(from: $0, to: $1, resource: resource, amount: amount) }
+        if game.kind == .resources && trading {
+            moves += pairs(game).map { Transfer(from: $1, to: $0, resource: returned, amount: returnedAmount) }
+        }
+        return moves
+    }
+
+    private func pairs(_ game: GameInfo) -> [(Party, Party)] {
+        func parties(_ side: Side, but other: Side) -> [Party] {
+            switch side {
+            case .bank: [.bank]
+            case .seat(let seat): [.player(seat: seat)]
+            case .everyone: game.seats.filter { Side.seat($0) != other }.map { .player(seat: $0) }
+            }
+        }
+        let givers = parties(from, but: to)
+        let takers = parties(to, but: from)
+        return givers.flatMap { giver in takers.map { (giver, $0) } }
+    }
+}
+
+/// The five resources, as round buttons.
+struct ResourcePicker: View {
+    @Binding var resource: UInt8
+
+    var body: some View {
+        HStack {
+            ForEach(Resource.icons.indices, id: \.self) { i in
+                let picked = Int(resource) == i
+                Button {
+                    resource = UInt8(i)
+                } label: {
+                    Glyph(name: Resource.icons[i], size: 48)
+                        .foregroundStyle(picked ? Color.white : Resource.colors[i])
+                        .frame(width: 48, height: 48)
+                        .background(picked ? Resource.colors[i] : Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(Text(Resource.names[i]))
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// What the user writes about a game.
+struct NoteForm: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let index: UInt32
+    @State private var note = ""
+
+    var body: some View {
+        Form {
+            TextField("Note", text: $note, axis: .vertical)
+                .lineLimit(6...)
+        }
+        .onAppear { note = store.game(index)?.note ?? "" }
+        .navigationTitle("Note")
+        .formButtons(save: "Save", ready: true) {
+            if store.setNote(note, of: index) { dismiss() }
+        }
+    }
+}

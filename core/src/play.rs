@@ -1,0 +1,207 @@
+//! A play, in its game's own file (`plays-<game>.igr`): only the game on
+//! screen is read, and deleting it gives its space back.
+//!
+//! | bytes  | field    | type                                             |
+//! |--------|----------|--------------------------------------------------|
+//! | 0      | flags    | u8: 1 used, 2 done together with the one before  |
+//! | 1      | kind     | u8: 0 move, 1 suggestion, 2 mark                 |
+//! | 2..8   | seats    | see below                                        |
+//! | 8..16  | time     | i64: Unix time                                   |
+//! | 16..20 | amount   | u32: how much moves (move)                       |
+//! | rest   | reserved | zero                                             |
+//!
+//! | kind       | 2      | 3       | 4        | 5      | 6      | 7     |
+//! |------------|--------|---------|----------|--------|--------|-------|
+//! | move       | from   | to      | resource |        |        |       |
+//! | suggestion | asker  | suspect | weapon   | room   | shower | shown |
+//! | mark       | holder | card    | mark     |        |        |       |
+//!
+//! 255 is the bank in a move, nobody or an unknown card in a suggestion, and
+//! the hidden cards in a mark.
+
+use std::io;
+
+use crate::cards::{CARDS, HIDDEN, Mark, Suggestion};
+use crate::game::MAX_PLAYERS;
+use crate::store::invalid;
+use crate::table::{Slot, USED, field, put};
+
+const JOINED: u8 = 2;
+/// The bank's place in a move.
+pub const BANK: u8 = 255;
+const NONE: u8 = 255;
+
+/// Something that goes from one player to another, or to or from the bank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Move {
+    pub from: u8,
+    pub to: u8,
+    pub resource: u8,
+    pub amount: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Move(Move),
+    Suggest(Suggestion),
+    /// What the user writes by hand on the sheet.
+    Mark {
+        holder: u8,
+        card: u8,
+        mark: Mark,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Play {
+    pub time: i64,
+    /// Done together with the one before (the two sides of a trade): they
+    /// are undone together too.
+    pub joined: bool,
+    pub action: Action,
+}
+
+impl Slot for Play {
+    const MAGIC: [u8; 4] = *b"IGRL";
+    const VERSION: u16 = 1;
+
+    fn to_bytes(&self) -> [u8; 32] {
+        let mut b = [0; 32];
+        b[0] = USED | if self.joined { JOINED } else { 0 };
+        put(&mut b, 8, self.time.to_le_bytes());
+        match self.action {
+            Action::Move(m) => {
+                put(&mut b, 2, [m.from, m.to, m.resource]);
+                put(&mut b, 16, m.amount.to_le_bytes());
+            }
+            Action::Suggest(s) => {
+                b[1] = 1;
+                b[2] = s.asker;
+                put(&mut b, 3, s.cards);
+                b[6] = s.shower.unwrap_or(NONE);
+                b[7] = s.shown.unwrap_or(NONE);
+            }
+            Action::Mark { holder, card, mark } => {
+                b[1] = 2;
+                put(&mut b, 2, [holder, card, mark as u8]);
+            }
+        }
+        b
+    }
+
+    fn from_bytes(b: &[u8; 32]) -> io::Result<Self> {
+        let seat = |s: u8| usize::from(s) < MAX_PLAYERS;
+        let card = |c: u8| usize::from(c) < CARDS;
+        let some = |n: u8| (n != NONE).then_some(n);
+        let action = match b[1] {
+            0 => {
+                let [from, to, resource] = field(b, 2);
+                if !(seat(from) || from == BANK) || !(seat(to) || to == BANK) {
+                    return Err(invalid("a move between unknown players"));
+                }
+                Action::Move(Move {
+                    from,
+                    to,
+                    resource,
+                    amount: u32::from_le_bytes(field(b, 16)),
+                })
+            }
+            1 => {
+                let s = Suggestion {
+                    asker: b[2],
+                    cards: field(b, 3),
+                    shower: some(b[6]),
+                    shown: some(b[7]),
+                };
+                if !s.is_valid(MAX_PLAYERS) {
+                    return Err(invalid("a suggestion that cannot be"));
+                }
+                Action::Suggest(s)
+            }
+            2 => {
+                let [holder, c, mark] = field(b, 2);
+                if !(seat(holder) || holder == HIDDEN) || !card(c) {
+                    return Err(invalid("a mark out of the sheet"));
+                }
+                let mark = match mark {
+                    0 => Mark::Unknown,
+                    1 => Mark::Yes,
+                    2 => Mark::No,
+                    _ => return Err(invalid("unknown mark")),
+                };
+                Action::Mark {
+                    holder,
+                    card: c,
+                    mark,
+                }
+            }
+            _ => return Err(invalid("unknown play")),
+        };
+        Ok(Self {
+            time: i64::from_le_bytes(field(b, 8)),
+            joined: b[0] & JOINED != 0,
+            action,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        let actions = [
+            Action::Move(Move {
+                from: BANK,
+                to: 3,
+                resource: 0,
+                amount: 200,
+            }),
+            Action::Suggest(Suggestion {
+                asker: 2,
+                cards: [0, 6, 20],
+                shower: Some(1),
+                shown: None,
+            }),
+            Action::Suggest(Suggestion {
+                asker: 0,
+                cards: [5, 11, 12],
+                shower: None,
+                shown: None,
+            }),
+            Action::Mark {
+                holder: HIDDEN,
+                card: 20,
+                mark: Mark::No,
+            },
+        ];
+        for (joined, action) in actions.into_iter().enumerate() {
+            let play = Play {
+                time: 1_798_000_000,
+                joined: joined % 2 == 1,
+                action,
+            };
+            assert_eq!(Play::from_bytes(&play.to_bytes()).unwrap(), play);
+        }
+    }
+
+    #[test]
+    fn rejects_what_it_never_writes() {
+        let play = Play {
+            time: 0,
+            joined: false,
+            action: Action::Suggest(Suggestion {
+                asker: 0,
+                cards: [0, 6, 12],
+                shower: Some(1),
+                shown: Some(6),
+            }),
+        };
+        for (at, value) in [(1, 9), (2, 8), (3, 6), (4, 12), (5, 21), (6, 0), (7, 7)] {
+            let mut b = play.to_bytes();
+            b[at] = value;
+            assert!(Play::from_bytes(&b).is_err(), "byte {at}");
+        }
+    }
+}

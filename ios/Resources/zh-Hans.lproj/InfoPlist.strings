@@ -1,0 +1,5 @@
+/* Name under the icon. Its presence also declares the language to Xcode. */
+"CFBundleDisplayName" = "Igra";
+
+/* The lock in Settings. */
+"NSFaceIDUsageDescription" = "Igra 使用面容 ID 来保护你的对局隐私。";

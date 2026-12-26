@@ -1,0 +1,374 @@
+//! The detective's sheet: what is known of each card, worked out from the
+//! user's hand, the suggestions and what the user marks by hand.
+//!
+//! 21 cards: 6 suspects (0..6), 6 weapons (6..12) and 9 rooms (12..21). One
+//! of each is hidden; the other 18 are dealt as evenly as they go.
+//!
+//! It is the method of numbers: a suggestion someone answers without the
+//! user seeing the card leaves its number on that player's three cards. Once
+//! two of them are ruled out, the third one is theirs.
+
+use crate::game::MAX_PLAYERS;
+
+pub const CARDS: usize = 21;
+/// Where each kind of card starts and ends.
+pub const GROUPS: [std::ops::Range<usize>; 3] = [0..6, 6..12, 12..21];
+/// The hidden cards' place in a mark.
+pub const HIDDEN: u8 = 255;
+/// The hidden cards' column in a sheet.
+const LAST: usize = MAX_PLAYERS;
+const DEALT: usize = CARDS - GROUPS.len();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mark {
+    #[default]
+    Unknown = 0,
+    Yes = 1,
+    No = 2,
+}
+
+/// Someone asks for a suspect, a weapon and a room, and the first of the
+/// next players who has any of them shows one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Suggestion {
+    pub asker: u8,
+    /// Suspect, weapon and room.
+    pub cards: [u8; 3],
+    /// Who showed a card; none if nobody could.
+    pub shower: Option<u8>,
+    /// Which one, if the user knows.
+    pub shown: Option<u8>,
+}
+
+impl Suggestion {
+    /// Whether it can happen among `players`.
+    #[must_use]
+    pub fn is_valid(&self, players: usize) -> bool {
+        usize::from(self.asker) < players
+            && self
+                .cards
+                .iter()
+                .zip(GROUPS)
+                .all(|(&c, group)| group.contains(&usize::from(c)))
+            && self
+                .shower
+                .is_none_or(|s| usize::from(s) < players && s != self.asker)
+            && self
+                .shown
+                .is_none_or(|c| self.shower.is_some() && self.cards.contains(&c))
+    }
+}
+
+/// What is known, card by card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    players: usize,
+    /// By column (a seat, or [`LAST`] for the hidden cards), then card.
+    marks: [[Mark; CARDS]; MAX_PLAYERS + 1],
+    /// Two things that cannot both be: something was written down wrong.
+    pub conflict: bool,
+}
+
+impl Sheet {
+    /// The sheet of a game of `players`, the user in seat 0 with the cards
+    /// in `hand` (one bit each).
+    ///
+    /// `by_hand` are the user's own marks, as (holder, card, mark), the last
+    /// one of each square being the one that counts.
+    #[must_use]
+    pub fn new(
+        players: usize,
+        hand: u32,
+        suggestions: &[Suggestion],
+        by_hand: &[(u8, u8, Mark)],
+    ) -> Self {
+        let mut sheet = Self {
+            players: players.clamp(1, MAX_PLAYERS),
+            marks: [[Mark::Unknown; CARDS]; MAX_PLAYERS + 1],
+            conflict: false,
+        };
+        for card in 0..CARDS {
+            let mine = hand >> card & 1 == 1;
+            sheet.set(0, card, if mine { Mark::Yes } else { Mark::No });
+        }
+        let mut own = [[Mark::Unknown; CARDS]; MAX_PLAYERS + 1];
+        for &(holder, card, mark) in by_hand {
+            own[column(holder)][usize::from(card)] = mark;
+        }
+        for (column, cards) in own.iter().enumerate() {
+            for (card, &mark) in cards.iter().enumerate() {
+                sheet.set(column, card, mark);
+            }
+        }
+        for s in suggestions {
+            sheet.hear(*s);
+        }
+        while sheet.deduce(suggestions) {}
+        sheet
+    }
+
+    /// What is known of `card` for a seat, or for [`HIDDEN`].
+    #[must_use]
+    pub fn mark(&self, holder: u8, card: u8) -> Mark {
+        self.marks[column(holder)][usize::from(card)]
+    }
+
+    /// The hidden suspect, weapon and room, those already known.
+    #[must_use]
+    pub fn solution(&self) -> [Option<u8>; 3] {
+        GROUPS.map(|mut group| {
+            group
+                .find(|&c| self.marks[LAST][c] == Mark::Yes)
+                .and_then(|c| u8::try_from(c).ok())
+        })
+    }
+
+    /// Whether the number of `s` is still on the shower's cards: they have
+    /// one of the three, but which one is not known.
+    #[must_use]
+    pub fn is_open(&self, s: &Suggestion) -> bool {
+        s.shower
+            .is_some_and(|shower| s.cards.iter().all(|&c| self.mark(shower, c) != Mark::Yes))
+    }
+
+    /// What a suggestion says right away: whoever passed has none of the
+    /// three, and the card seen is the shower's.
+    fn hear(&mut self, s: Suggestion) {
+        let asker = usize::from(s.asker);
+        for step in 1..self.players {
+            let seat = (asker + step) % self.players;
+            if s.shower.is_some_and(|w| usize::from(w) == seat) {
+                break;
+            }
+            for card in s.cards {
+                self.set(seat, usize::from(card), Mark::No);
+            }
+        }
+        if let (Some(shower), Some(shown)) = (s.shower, s.shown) {
+            self.set(usize::from(shower), usize::from(shown), Mark::Yes);
+        }
+    }
+
+    /// One pass over every rule. True if it learned something.
+    fn deduce(&mut self, suggestions: &[Suggestion]) -> bool {
+        let before = self.marks;
+        let columns: Vec<usize> = (0..self.players).chain([LAST]).collect();
+
+        // A card is in one place only, and it is somewhere.
+        for card in 0..CARDS {
+            self.settle(columns.iter().map(|&c| (c, card)), 1, 1);
+        }
+        // One of each kind is hidden.
+        for group in GROUPS {
+            self.settle(group.map(|card| (LAST, card)), 1, 1);
+        }
+        // Nobody has more cards than were dealt, nor fewer. When 18 does not
+        // divide evenly, who got one more is not known.
+        let fewest = DEALT / self.players;
+        let most = DEALT.div_ceil(self.players);
+        for seat in 1..self.players {
+            self.settle((0..CARDS).map(|card| (seat, card)), fewest, most);
+        }
+        // Whoever showed a card has one of the three.
+        for s in suggestions {
+            if let Some(shower) = s.shower {
+                let cards = s.cards.map(|c| (usize::from(shower), usize::from(c)));
+                self.settle(cards.into_iter(), 1, 3);
+            }
+        }
+        self.marks != before
+    }
+
+    /// Of these squares, at least `fewest` and at most `most` are a yes.
+    fn settle(
+        &mut self,
+        squares: impl Iterator<Item = (usize, usize)> + Clone,
+        fewest: usize,
+        most: usize,
+    ) {
+        let count = |mark| {
+            squares
+                .clone()
+                .filter(|&(column, card)| self.marks[column][card] == mark)
+                .count()
+        };
+        let (yes, unknown) = (count(Mark::Yes), count(Mark::Unknown));
+        if yes > most || yes + unknown < fewest {
+            self.conflict = true;
+            return;
+        }
+        let rest = if yes == most {
+            Mark::No
+        } else if yes + unknown == fewest {
+            Mark::Yes
+        } else {
+            return;
+        };
+        for (column, card) in squares {
+            if self.marks[column][card] == Mark::Unknown {
+                self.marks[column][card] = rest;
+            }
+        }
+    }
+
+    /// Writes a mark; one that says the opposite of what is there is a
+    /// conflict, and the first one stays.
+    fn set(&mut self, column: usize, card: usize, mark: Mark) {
+        let square = &mut self.marks[column][card];
+        if mark == Mark::Unknown || *square == mark {
+            return;
+        }
+        if *square == Mark::Unknown {
+            *square = mark;
+        } else {
+            self.conflict = true;
+        }
+    }
+}
+
+fn column(holder: u8) -> usize {
+    usize::from(holder).min(LAST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cards 0, 1, 6, 7, 12 and 13: six, as in a game of three.
+    const HAND: u32 = 1 | 1 << 1 | 1 << 6 | 1 << 7 | 1 << 12 | 1 << 13;
+
+    fn ask(asker: u8, cards: [u8; 3], shower: Option<u8>, shown: Option<u8>) -> Suggestion {
+        let s = Suggestion {
+            asker,
+            cards,
+            shower,
+            shown,
+        };
+        assert!(s.is_valid(3));
+        s
+    }
+
+    #[test]
+    fn the_hand_is_nobody_elses() {
+        let sheet = Sheet::new(3, HAND, &[], &[]);
+        assert_eq!(sheet.mark(0, 0), Mark::Yes);
+        assert_eq!(sheet.mark(0, 2), Mark::No);
+        assert_eq!(sheet.mark(1, 0), Mark::No);
+        assert_eq!(sheet.mark(HIDDEN, 0), Mark::No);
+        assert_eq!(sheet.mark(1, 2), Mark::Unknown);
+        assert_eq!(sheet.solution(), [None; 3]);
+        assert!(!sheet.conflict);
+    }
+
+    #[test]
+    fn a_number_becomes_a_card_when_the_other_two_are_out() {
+        // 1 asks, 2 shows one of 2, 8 and 14 without the user seeing it.
+        let first = ask(1, [2, 8, 14], Some(2), None);
+        let sheet = Sheet::new(3, HAND, &[first], &[]);
+        assert!(sheet.is_open(&first));
+        assert_eq!(sheet.mark(2, 2), Mark::Unknown);
+
+        // 2 passes on 2 and on 8: it was 14.
+        let more = [
+            first,
+            ask(1, [2, 6, 12], Some(0), Some(6)),
+            ask(1, [0, 8, 13], Some(0), Some(0)),
+        ];
+        let sheet = Sheet::new(3, HAND, &more, &[]);
+        assert_eq!(sheet.mark(2, 2), Mark::No);
+        assert_eq!(sheet.mark(2, 14), Mark::Yes);
+        assert_eq!(sheet.mark(1, 14), Mark::No);
+        assert_eq!(sheet.mark(HIDDEN, 14), Mark::No);
+        assert!(!sheet.is_open(&first));
+        assert!(!sheet.conflict);
+    }
+
+    #[test]
+    fn what_nobody_shows_is_hidden() {
+        // The user asks for one card that is not theirs.
+        let sheet = Sheet::new(3, HAND, &[ask(0, [3, 6, 12], None, None)], &[]);
+        assert_eq!(sheet.solution(), [Some(3), None, None]);
+        assert_eq!(sheet.mark(HIDDEN, 4), Mark::No);
+    }
+
+    #[test]
+    fn a_full_hand_has_nothing_else() {
+        let by_hand: Vec<_> = [2, 3, 8, 9, 14, 15].map(|c| (1, c, Mark::Yes)).into();
+        let sheet = Sheet::new(3, HAND, &[], &by_hand);
+        assert_eq!(sheet.mark(1, 20), Mark::No);
+        assert_eq!(sheet.mark(2, 20), Mark::Unknown);
+        assert!(!sheet.conflict);
+    }
+
+    #[test]
+    fn the_last_mark_counts_and_opposites_are_told() {
+        let erased = [(1, 2, Mark::Yes), (1, 2, Mark::Unknown)];
+        assert_eq!(Sheet::new(3, HAND, &[], &erased).mark(1, 2), Mark::Unknown);
+
+        let wrong = [(1, 0, Mark::Yes)];
+        assert!(Sheet::new(3, HAND, &[], &wrong).conflict);
+    }
+
+    /// Whole games dealt at random: the sheet never says something false.
+    #[test]
+    fn it_is_never_wrong() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % n as u64).unwrap()
+        };
+        let mut solved = 0;
+        for round in 0..300 {
+            let players = 3 + round % 4;
+            // Where each card is.
+            let mut at = [LAST; CARDS];
+            let hidden = GROUPS.map(|g| g.start + random(g.len()));
+            let mut deck: Vec<usize> = (0..CARDS).filter(|c| !hidden.contains(c)).collect();
+            let mut seat = 0;
+            while !deck.is_empty() {
+                at[deck.swap_remove(random(deck.len()))] = seat;
+                seat = (seat + 1) % players;
+            }
+            let hand = (0..CARDS)
+                .filter(|&c| at[c] == 0)
+                .fold(0, |h, c| h | 1 << c);
+
+            let mut said = Vec::new();
+            for turn in 0..40 {
+                let asker = turn % players;
+                let cards = GROUPS.map(|g| u8::try_from(g.start + random(g.len())).unwrap());
+                let shower = (1..players)
+                    .map(|step| (asker + step) % players)
+                    .find(|&s| cards.iter().any(|&c| at[usize::from(c)] == s));
+                let has: Vec<u8> = cards
+                    .into_iter()
+                    .filter(|&c| Some(at[usize::from(c)]) == shower)
+                    .collect();
+                let user = asker == 0 || shower == Some(0);
+                said.push(Suggestion {
+                    asker: u8::try_from(asker).unwrap(),
+                    cards,
+                    shower: shower.map(|s| u8::try_from(s).unwrap()),
+                    shown: (user && !has.is_empty()).then(|| has[random(has.len())]),
+                });
+            }
+
+            let sheet = Sheet::new(players, hand, &said, &[]);
+            assert!(!sheet.conflict);
+            for holder in (0..players).chain([LAST]) {
+                for (card, &place) in at.iter().enumerate() {
+                    match sheet.marks[holder][card] {
+                        Mark::Yes => assert_eq!(place, holder),
+                        Mark::No => assert_ne!(place, holder),
+                        Mark::Unknown => {}
+                    }
+                }
+            }
+            solved += usize::from(sheet.solution().iter().all(Option::is_some));
+        }
+        // And it is useful, even with everyone asking at random for 40 turns.
+        assert!(solved > 100, "only {solved} of 300");
+    }
+}
