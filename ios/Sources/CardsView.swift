@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The detective's sheet: a row per card and a column per player, plus one
-/// for the hidden cards. Rust fills in what follows from the suggestions; a
+/// The detective's sheet: a row per card and a column per each of the other
+/// players, plus one for the hidden cards. The user has none: the names of
+/// their cards are crossed out. Rust fills in what follows from the suggestions; a
 /// square touched is marked by hand, and the names touched are what someone
 /// asks for.
 struct CardRows: View {
@@ -17,7 +18,9 @@ struct CardRows: View {
 
     /// Where there is room, the squares stand beside the card's name;
     /// elsewhere under it, sharing the whole width.
-    private var width: CGFloat? { nav.wide ? (game.players.count > 4 ? Self.square : 60) : nil }
+    private var width: CGFloat? { nav.wide ? (others.count > 4 ? Self.square : 60) : nil }
+
+    private var others: ArraySlice<UInt8> { game.seats.dropFirst() }
 
     var body: some View {
         if let sheet = store.sheet(game.index, plays: plays) {
@@ -58,11 +61,10 @@ struct CardRows: View {
     private func names(_ sheet: CardSheet) -> some View {
         HStack(alignment: .top, spacing: 4) {
             if width != nil { Spacer(minLength: 0) }
-            ForEach(game.seats, id: \.self) { seat in
+            ForEach(others, id: \.self) { seat in
                 VStack(spacing: 2) {
                     Text(verbatim: game.name(seat))
-                    // The user knows their own.
-                    if seat != 0 { Text(verbatim: sheet.hands[Int(seat)].text).monospacedDigit() }
+                    Text(verbatim: sheet.hands[Int(seat)].text).monospacedDigit()
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -81,51 +83,105 @@ struct CardRows: View {
     private func row(_ card: UInt8, _ sheet: CardSheet) -> some View {
         let layout = width == nil
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
+        let mine = isMine(card, sheet)
         return layout {
-            if let draft {
-                let picked = draft.wrappedValue.has(card)
-                Button { draft.wrappedValue.touch(card) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(picked ? store.accent : Color.secondary)
-                        name(card, sheet)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(picked ? .isSelected : [])
+            title(card, sheet)
+            if mine {
+                eyes(sheet.squares[Int(card)])
             } else {
-                name(card, sheet)
-            }
-            HStack(spacing: 4) {
-                ForEach(game.seats, id: \.self) { seat in
-                    cell(card, seat, sheet.squares[Int(card)][Int(seat)])
+                HStack(spacing: 4) {
+                    ForEach(others, id: \.self) { seat in
+                        cell(card, seat, sheet.squares[Int(card)][Int(seat)])
+                    }
+                    cell(card, nil, sheet.hidden[Int(card)])
                 }
-                cell(card, nil, sheet.hidden[Int(card)])
             }
         }
-        .listRowInsets(EdgeInsets(top: width == nil ? 0 : 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowInsets(EdgeInsets(top: width == nil ? 0 : 6, leading: 16, bottom: width == nil && mine ? 0 : 6, trailing: 16))
+    }
+
+    private func isMine(_ card: UInt8, _ sheet: CardSheet) -> Bool { sheet.squares[Int(card)][0].mark == .yes }
+
+    /// The card's name; while the game goes on, touching it is to ask for it.
+    @ViewBuilder
+    private func title(_ card: UInt8, _ sheet: CardSheet) -> some View {
+        if let draft {
+            let picked = draft.wrappedValue.has(card)
+            Button { draft.wrappedValue.touch(card) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(picked ? store.accent : Color.secondary)
+                    name(card, sheet)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(picked ? .isSelected : [])
+        } else {
+            name(card, sheet)
+        }
+    }
+
+    /// In the row of a card of the user's, whom they showed it to. Nobody
+    /// else can have it: there is nothing to mark.
+    @ViewBuilder
+    private func eyes(_ squares: [Square]) -> some View {
+        // Under the name, only if there is any.
+        if width != nil || squares.contains(where: \.seen) {
+            HStack(spacing: 4) {
+                ForEach(others, id: \.self) { seat in
+                    let seen = squares[Int(seat)].seen
+                    Image(systemName: "eye.fill")
+                        .font(.footnote)
+                        .opacity(seen ? 1 : 0)
+                        .accessibilityLabel(Text(verbatim: game.name(seat)))
+                        .accessibilityValue(Text("You showed them this card"))
+                        .accessibilityHidden(!seen)
+                        .column(width)
+                }
+                // The column of the hidden ones.
+                Color.clear.frame(height: 1).column(width)
+            }
+            // Beside the name the line goes on, under the eyes.
+            .offset(y: width == nil ? 0 : -12)
+            .frame(height: width == nil ? 28 : Self.square)
+            .overlay { if width != nil { line.padding(.leading, -4) } }
+        }
+    }
+
+    /// Crosses out a card of the user's.
+    private var line: some View {
+        Rectangle().fill(Color.secondary).frame(height: 1.5).allowsHitTesting(false)
     }
 
     private func name(_ card: UInt8, _ sheet: CardSheet) -> some View {
+        let mine = isMine(card, sheet)
         let out = sheet.hidden[Int(card)].mark == .no
-        return Text(verbatim: Card.name(card))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .strikethrough(out)
-            .foregroundStyle(out ? Color.secondary : Color.primary)
-            .frame(maxWidth: .infinity, minHeight: Self.square, alignment: .leading)
+        return HStack(spacing: 6) {
+            if mine { Image(systemName: "person.fill").font(.footnote).accessibilityHidden(true) }
+            Text(verbatim: Card.name(card))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .strikethrough(out && !mine)
+        }
+        .foregroundStyle(out ? Color.secondary : Color.primary)
+        .frame(maxWidth: .infinity, minHeight: Self.square, alignment: .leading)
+        .overlay { if mine { line } }
+        // Who has it, where its column can't say it.
+        .accessibilityValue(mine ? Text("You") : Text(verbatim: ""))
     }
 
     /// A touch goes from a check to a cross, and to nothing. What is worked
-    /// out, as the user's own column, is not touched.
+    /// out is not touched.
     @ViewBuilder
     private func cell(_ card: UInt8, _ seat: UInt8?, _ known: Square) -> some View {
-        let face = MarkSquare(mark: known.mark, numbers: known.numbers, seen: known.seen, width: width, height: Self.square)
+        // The hidden card found is what it is all for: never faint.
+        let faint = !known.own && !(seat == nil && known.mark == .yes)
+        let face = MarkSquare(mark: known.mark, numbers: known.numbers, faint: faint, width: width, height: Self.square)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: seat.map(game.name) ?? String(localized: "Hidden")))
             .accessibilityValue(value(known))
-        if draft == nil || seat == 0 || (known.mark != .unknown && !known.own) {
+        if draft == nil || (known.mark != .unknown && !known.own) {
             face
         } else {
             Button {
@@ -143,8 +199,7 @@ struct CardRows: View {
     }
 
     private func value(_ known: Square) -> Text {
-        if known.seen { return Text("You showed them this card") }
-        return switch known.mark {
+        switch known.mark {
         case .yes: Text("Has it")
         case .no: Text("Doesn't have it")
         case .unknown: Text(verbatim: known.numbers.map(String.init).joined(separator: ", "))
@@ -157,12 +212,12 @@ extension HandInfo {
     var text: String { "\(known)/\(fewest)" + (fewest == most ? "" : "–\(most)") }
 }
 
-/// A check, a cross, the numbers of the suggestions, or nothing. An eye in
-/// the place of the cross: the user showed them that card.
+/// A check, a cross, the numbers of the suggestions, or nothing. What was
+/// worked out, and so is not touched, is fainter than the user's own marks.
 struct MarkSquare: View {
     let mark: CardMark
     let numbers: [UInt32]
-    var seen = false
+    var faint = false
     /// All there is if none.
     let width: CGFloat?
     let height: CGFloat
@@ -170,14 +225,14 @@ struct MarkSquare: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8)
-                .fill(mark == .yes ? Color.green : Color(uiColor: .tertiarySystemFill))
+                .fill(mark == .yes ? Color.green.opacity(faint ? 0.25 : 1) : Color(uiColor: .tertiarySystemFill))
             switch mark {
             case .yes:
                 Glyph(name: "checkmark", size: height)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(faint ? Color.green : Color.white)
             case .no:
-                Glyph(name: seen ? "eye.fill" : "xmark", size: height * (seen ? 1 : 0.8))
-                    .foregroundStyle(seen ? Color.primary : Color.secondary)
+                Glyph(name: "xmark", size: height * 0.8)
+                    .foregroundStyle(faint ? Color.secondary.opacity(0.5) : Color.primary)
             case .unknown:
                 Text(verbatim: numbers.map(String.init).joined(separator: " "))
                     .font(numbers.count < 3 ? .title3.weight(.semibold) : .callout.weight(.semibold))

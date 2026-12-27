@@ -72,6 +72,8 @@ struct SheetButton: View {
 struct DealForm: View {
     @Environment(Tabletop.self) private var table
     let deal: Deal
+    /// The player it is with, if one was touched.
+    let with: UInt8?
 
     @State private var amount: UInt32?
     @State private var paying = false
@@ -94,6 +96,12 @@ struct DealForm: View {
         }
     }
 
+    init(deal: Deal, with: UInt8? = nil) {
+        self.deal = deal
+        self.with = with
+        _other = State(initialValue: with)
+    }
+
     private var trades: Bool { deal == .trade && !table.resources }
     private var partners: [UInt8] { table.playing.filter { $0 != table.mySeat } }
     private var partner: UInt8 { other ?? partners.first ?? 0 }
@@ -106,7 +114,8 @@ struct DealForm: View {
                 to: withBank ? .bank : .anyone)
         case .trade where trades:
             Pitch(offer: Offer(gets: theirs.amounts, gives: mine.amounts), to: .seat(partner))
-        case .trade: Pitch(offer: Offer(gets: Offer.amounts(gets), gives: Offer.amounts(gives)))
+        case .trade:
+            Pitch(offer: Offer(gets: Offer.amounts(gets), gives: Offer.amounts(gives)), to: with.map { .seat($0) } ?? .anyone)
         }
     }
 
@@ -129,6 +138,7 @@ struct DealForm: View {
                 side("You get", $theirs, of: partner)
                 side("You give", $mine, of: table.mySeat)
             } else if deal == .trade {
+                if let with { Section { LabeledContent("With") { Text(verbatim: table.name(with)) } } }
                 steppers("You get", $gets, other: $gives)
                 steppers("You give", $gives, other: $gets)
             } else {
@@ -183,6 +193,11 @@ struct DealForm: View {
                 }
                 if estate.cards(of: seat) > 0 {
                     Toggle("Get out of jail card", isOn: has(side, Thing.jail)).toggleStyle(.check)
+                }
+                // Who gets it pays it.
+                let getter = seat == partner ? table.mySeat : partner
+                ForEach(table.interests(Offer(gets: side.wrappedValue.amounts), by: getter, with: seat), id: \.self) { interest in
+                    LabeledContent("Mortgage interest") { Text(verbatim: table.text(interest)) }
                 }
             }
         }
@@ -327,6 +342,7 @@ struct WhoPage: View {
         List {
             Section {
                 OfferRows(offer: pitch.offer, by: pitch.by)
+                if let fee = pitch.fee { Label { Text(fee.title) } icon: { Image(systemName: fee.icon) } }
                 if let rent = pitch.rent {
                     LabeledContent("Rent") { Text(verbatim: Site.name(rent, table.placeNames)) }
                 }
@@ -556,6 +572,11 @@ extension Tabletop {
         return amounts.map { Thing.text($0.resource, $0.amount, resources: resources, names: names) }
             .joined(separator: " + ")
     }
+
+    /// "Ana → Bank: 11".
+    func text(_ interest: Interest) -> String {
+        "\(name(interest.seat)) → \(name(nil)): \(interest.amount.formatted())"
+    }
 }
 
 /// Another player's proposal, to say yes or no from any screen.
@@ -594,6 +615,9 @@ struct QuestionAlert: ViewModifier {
         if let rent = q.rent { lines.append(String(localized: "Rent: \(Site.name(rent, table.placeNames))")) }
         if !q.offer.gives.isEmpty { lines.append("\(by) → \(with): \(table.text(q.offer.gives))") }
         if !q.offer.gets.isEmpty { lines.append("\(with) → \(by): \(table.text(q.offer.gets))") }
+        for interest in table.interests(q.offer, by: q.by, with: q.with) {
+            lines.append("\(String(localized: "Mortgage interest")): \(table.text(interest))")
+        }
         return lines.joined(separator: "\n")
     }
 }

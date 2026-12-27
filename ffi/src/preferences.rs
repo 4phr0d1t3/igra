@@ -34,18 +34,6 @@ impl Shelf {
             v.own_color = [red, green, blue];
         })
     }
-
-    /// Whether the app asks for Face ID, Touch ID or the passcode when it
-    /// opens.
-    pub fn locked(&self) -> bool {
-        self.lock().settings.get().locked
-    }
-
-    /// # Errors
-    /// I/O failures.
-    pub fn set_locked(&self, locked: bool) -> Result<()> {
-        self.change(|v| v.locked = locked)
-    }
 }
 
 impl Shelf {

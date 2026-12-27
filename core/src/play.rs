@@ -13,13 +13,16 @@
 //!
 //! | kind       | 2      | 3       | 4        | 5      | 6      | 7     |
 //! |------------|--------|---------|----------|--------|--------|-------|
-//! | move       | from   | to      | resource |        |        |       |
+//! | move       | from   | to      | resource | why    |        |       |
 //! | suggestion | asker  | suspect | weapon   | room   | shower | shown |
 //! | mark       | holder | card    | mark     |        |        |       |
 //! | work       | place  | what    |          |        |        |       |
 //! | out        | seat   |         |          |        |        |       |
 //! | step       | seat   | what    |          |        |        |       |
 //! | steal      | from   | to      | resource |        |        |       |
+//!
+//! Why a move is paid: 0 not said, 1 to 28 the rent of that place, 29 to 33
+//! as in [`Why`].
 //!
 //! 255 is the bank in a move, nobody or an unknown card in a suggestion, and
 //! the hidden cards in a mark.
@@ -48,9 +51,54 @@ pub struct Move {
     pub amount: u32,
 }
 
+/// What a payment is for, to say it later: it changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// Of that place.
+    Rent(u8),
+    Go,
+    IncomeTax,
+    LuxuryTax,
+    Jail,
+    Repairs,
+}
+
+impl Why {
+    /// The ones after the places, in order.
+    const REST: [Self; 5] = [
+        Self::Go,
+        Self::IncomeTax,
+        Self::LuxuryTax,
+        Self::Jail,
+        Self::Repairs,
+    ];
+    const AFTER_PLACES: u8 = 29;
+
+    fn to_byte(self) -> u8 {
+        match self {
+            Self::Rent(place) => place + 1,
+            Self::Go => Self::AFTER_PLACES,
+            Self::IncomeTax => Self::AFTER_PLACES + 1,
+            Self::LuxuryTax => Self::AFTER_PLACES + 2,
+            Self::Jail => Self::AFTER_PLACES + 3,
+            Self::Repairs => Self::AFTER_PLACES + 4,
+        }
+    }
+
+    fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            0 => None,
+            1..Self::AFTER_PLACES => Some(Self::Rent(b - 1)),
+            _ => Self::REST.get(usize::from(b - Self::AFTER_PLACES)).copied(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Move(Move),
+    /// A move that says what it is for.
+    Pay(Move, Why),
     Suggest(Suggestion),
     /// What the user writes by hand on the sheet.
     Mark {
@@ -102,6 +150,10 @@ impl Slot for Play {
                 put(&mut b, 2, [m.from, m.to, m.resource]);
                 put(&mut b, 16, m.amount.to_le_bytes());
             }
+            Action::Pay(m, why) => {
+                put(&mut b, 2, [m.from, m.to, m.resource, why.to_byte()]);
+                put(&mut b, 16, m.amount.to_le_bytes());
+            }
             Action::Suggest(s) => {
                 b[1] = 1;
                 b[2] = s.asker;
@@ -139,16 +191,21 @@ impl Slot for Play {
         let some = |n: u8| (n != NONE).then_some(n);
         let action = match b[1] {
             0 => {
-                let [from, to, resource] = field(b, 2);
+                let [from, to, resource, why] = field(b, 2);
                 if !(seat(from) || from == BANK) || !(seat(to) || to == BANK) {
                     return Err(invalid("a move between unknown players"));
                 }
-                Action::Move(Move {
+                let m = Move {
                     from,
                     to,
                     resource,
                     amount: u32::from_le_bytes(field(b, 16)),
-                })
+                };
+                match Why::from_byte(why) {
+                    Some(why) => Action::Pay(m, why),
+                    None if why == 0 => Action::Move(m),
+                    None => return Err(invalid("a payment for something unknown")),
+                }
             }
             1 => {
                 let s = Suggestion {
@@ -263,6 +320,29 @@ mod tests {
                 action,
             };
             assert_eq!(Play::from_bytes(&play.to_bytes()).unwrap(), play);
+        }
+    }
+
+    #[test]
+    fn every_reason_survives() {
+        let places = u8::try_from(PLACES).unwrap();
+        assert_eq!(places + 1, Why::AFTER_PLACES);
+        let m = Move {
+            from: 1,
+            to: BANK,
+            resource: 0,
+            amount: 100,
+        };
+        for why in (0..places).map(Why::Rent).chain(Why::REST) {
+            let play = Play {
+                time: 5,
+                joined: false,
+                action: Action::Pay(m, why),
+            };
+            let mut b = play.to_bytes();
+            assert_eq!(Play::from_bytes(&b).unwrap(), play);
+            b[5] = 34;
+            assert!(Play::from_bytes(&b).is_err());
         }
     }
 

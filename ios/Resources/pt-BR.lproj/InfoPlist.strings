@@ -1,9 +1,6 @@
 /* Name under the icon. Its presence also declares the language to Xcode. */
 "CFBundleDisplayName" = "Igra";
 
-/* The lock in Settings. */
-"NSFaceIDUsageDescription" = "O Igra usa o Face ID para manter suas partidas privadas.";
-
 /* The players' iPhones: bringing them close, and connecting them. */
 "NSNearbyInteractionUsageDescription" = "O Igra usa a distância entre os iPhones para saber qual você aproxima.";
 "NSLocalNetworkUsageDescription" = "O Igra a usa para conectar os iPhones dos jogadores de uma partida.";

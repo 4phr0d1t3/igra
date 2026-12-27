@@ -29,6 +29,8 @@ enum Page: Hashable {
     case past(UInt32)
     /// The classic board.
     case places
+    /// What another player of the game has.
+    case player(UInt8)
     case appColor
     case data
 }
@@ -40,7 +42,7 @@ enum Sheet: Identifiable, Hashable {
     case transfer(UInt32, UInt8?)
     case note(UInt32)
     /// Money or resources with another player, or with the bank.
-    case deal(Deal)
+    case deal(Deal, with: UInt8? = nil)
     /// A place of the board, and its cards to get out of jail.
     case place(UInt8)
     case jail
@@ -48,6 +50,8 @@ enum Sheet: Identifiable, Hashable {
     case rent(UInt8)
     /// What the bank has for sale.
     case buy
+    /// What a card charges a player for their buildings.
+    case repairs(UInt8)
     /// Something ready to propose, as an auction's end.
     case pitch(Pitch)
     /// What is done with resources.
@@ -530,6 +534,7 @@ struct PageView: View {
             switch page {
             case .past(let game): PastGamePage(index: game)
             case .places: PlacesPage()
+            case .player(let seat): PlayerPage(seat: seat)
             case .appColor: AccentPage()
             case .data: DataPage()
             }
@@ -556,11 +561,12 @@ struct SheetView: View {
             case .newGame(let kind): NewGameForm(kind: kind)
             case .transfer(let game, let from): TransferForm(index: game, from: from)
             case .note(let game): NoteForm(index: game)
-            case .deal(let deal): DealForm(deal: deal)
+            case .deal(let deal, let with): DealForm(deal: deal, with: with)
             case .place(let place): PlaceView(place: place)
             case .jail: JailView()
             case .rent(let place): RentView(place: place).closeButton { nav.sheet = nil }
             case .buy: BuyView()
+            case .repairs(let seat): RepairsView(seat: seat)
             case .pitch(let pitch): WhoPage(pitch: pitch).closeButton { nav.sheet = nil }
             case .give: GiveView()
             case .points: PointsView()

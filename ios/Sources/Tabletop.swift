@@ -33,6 +33,75 @@ enum Job: Codable, Hashable {
     case steal
 }
 
+/// What is paid to the bank, or got from it, for where a player lands.
+enum Fee: String, Codable {
+    case go, incomeTax, luxuryTax, jail
+    /// For each building, as the card says.
+    case repairs
+
+    /// The ones that are always the same, as on the classic board.
+    static let fixed: [Fee] = [.go, .incomeTax, .luxuryTax, .jail]
+
+    /// 0 if it depends on what is built.
+    var amount: UInt32 {
+        switch self {
+        case .go, .incomeTax: 200
+        case .luxuryTax: 100
+        case .jail: 50
+        case .repairs: 0
+        }
+    }
+}
+
+extension Fee {
+    func pitch(_ amount: UInt32, by: Pitch.Side) -> Pitch {
+        let money = Offer.money(amount)
+        return Pitch(offer: self == .go ? Offer(gets: money) : Offer(gives: money), to: .bank, by: by, fee: self)
+    }
+
+    /// Whether an offer to the bank is what the board asks from that player.
+    func isRight(_ offer: Offer, by: Pitch.Side, _ estate: EstateInfo, _ seat: UInt8) -> Bool {
+        let amounts = self == .repairs ? Repairs.all.map { $0.total(estate.buildings(of: seat)) } : [amount]
+        return amounts.contains { $0 > 0 && offer == pitch($0, by: by).offer }
+    }
+
+    var reason: Reason {
+        switch self {
+        case .go: .go
+        case .incomeTax: .incomeTax
+        case .luxuryTax: .luxuryTax
+        case .jail: .jail
+        case .repairs: .repairs
+        }
+    }
+}
+
+/// What a card asks for each building.
+struct Repairs: Hashable {
+    let house: UInt32
+    let hotel: UInt32
+
+    /// The two there are on the classic board.
+    static let all = [Repairs(house: 40, hotel: 115), Repairs(house: 25, hotel: 100)]
+
+    func total(_ buildings: (houses: UInt32, hotels: UInt32)) -> UInt32 {
+        buildings.houses * house + buildings.hotels * hotel
+    }
+
+    var text: String { "\(house.formatted())/\(hotel.formatted())" }
+}
+
+extension EstateInfo {
+    /// The houses of a player and, apart, the hotels.
+    func buildings(of seat: UInt8) -> (houses: UInt32, hotels: UInt32) {
+        let levels = deeds.filter { $0.owner == seat }.map(\.level)
+        return (
+            levels.filter { $0 < Site.hotel }.reduce(0) { $0 + UInt32($1) },
+            UInt32(levels.filter { $0 >= Site.hotel }.count)
+        )
+    }
+}
+
 /// An offer on its way: whose it is, and for whom.
 struct Pitch: Hashable {
     enum Target: Hashable {
@@ -57,6 +126,14 @@ struct Pitch: Hashable {
     var rent: UInt8?
     /// What the money of the offer is for, with the bank.
     var job: Job?
+    /// Only to say it: what moves is in the offer.
+    var fee: Fee?
+}
+
+/// What a player pays the bank for the mortgaged places they get.
+struct Interest: Hashable {
+    let seat: UInt8
+    let amount: UInt32
 }
 
 /// How a proposal ended.
@@ -76,6 +153,7 @@ struct Question: Codable, Equatable, Identifiable {
     let offer: Offer
     var rent: UInt8?
     var job: Job?
+    var fee: Fee?
 }
 
 /// A place the bank sells to who bids the most.
@@ -160,7 +238,7 @@ enum Message: Codable {
     /// Asks to come in, without bringing it close.
     case knock
     case sit(seat: UInt8)
-    case ask(id: UUID, with: UInt8?, offer: Offer, rent: UInt8?, job: Job?)
+    case ask(id: UUID, with: UInt8?, offer: Offer, rent: UInt8?, job: Job?, fee: Fee?)
     case withdraw(id: UUID)
     case answer(id: UUID, yes: Bool)
     case act(id: UUID, act: Act)
@@ -307,6 +385,8 @@ final class Tabletop: NSObject {
         let out = out
         return players.indices.map { UInt8($0) }.filter { !out.contains($0) }
     }
+    /// Everybody but this iPhone's player, also who is out.
+    var others: [UInt8] { players.indices.map { UInt8($0) }.filter { $0 != mySeat } }
     /// The ones this iPhone decides for, its own first.
     var running: [UInt8] { playing.filter(runs) }
 
@@ -341,6 +421,23 @@ final class Tabletop: NSObject {
     }
 
     func money(_ seat: UInt8) -> UInt32 { has(seat).first ?? 0 }
+
+    /// What each one pays the bank to get mortgaged places from the other: a
+    /// tenth of each mortgage, rounded up.
+    func interests(_ offer: Offer, by: UInt8?, with: UInt8?) -> [Interest] {
+        guard let by, let with, let deeds = estate?.deeds else { return [] }
+        func tenth(_ amounts: [Offer.Amount]) -> UInt32 {
+            var sum: UInt32 = 0
+            for amount in amounts {
+                guard let place = Thing.place(of: amount.resource), deeds[Int(place)].mortgaged else { continue }
+                let card = store.places[Int(place)]
+                sum += card.redeem - card.mortgage
+            }
+            return sum
+        }
+        let both = [Interest(seat: by, amount: tenth(offer.gets)), Interest(seat: with, amount: tenth(offer.gives))]
+        return both.filter { $0.amount > 0 }
+    }
 
     /// The seats with an iPhone connected, this one's among them.
     var here: [UInt8] {
@@ -640,8 +737,8 @@ final class Tabletop: NSObject {
         }
         guard let by = link.seat else { return }
         switch message {
-        case .ask(let id, let with, let offer, let rent, let job):
-            weigh(Question(id: id, by: by, with: with, offer: offer, rent: rent, job: job))
+        case .ask(let id, let with, let offer, let rent, let job, let fee):
+            weigh(Question(id: id, by: by, with: with, offer: offer, rent: rent, job: job, fee: fee))
         case .withdraw(let id):
             if let q = pending[id], q.by == by { withdraw(q) }
         case .answer(let id, let yes):
@@ -679,6 +776,12 @@ final class Tabletop: NSObject {
             tell(q.by, q.id, .lost)
             return
         }
+        // What the board asks: there is nothing to agree on.
+        if let fee = q.fee {
+            let right = q.by.flatMap { by in estate.map { fee.isRight(q.offer, by: .me, $0, by) } } ?? false
+            tell(q.by, q.id, right && q.with == nil ? make(q) : .notAllowed)
+            return
+        }
         // The robber, and what the bank gives for nothing.
         if q.job == .steal || q.by == nil && q.offer.gets.isEmpty {
             tell(q.by, q.id, make(q))
@@ -694,7 +797,10 @@ final class Tabletop: NSObject {
             // it is done only once.
             retract(other)
             pending[other.id] = nil
-            let outcome = make(other)
+            // Only one of them may say what it is for.
+            var both = other
+            both.rent = other.rent ?? q.rent
+            let outcome = make(both)
             tell(other.by, other.id, outcome)
             tell(q.by, q.id, outcome)
             return
@@ -741,10 +847,16 @@ final class Tabletop: NSObject {
         }
         func party(_ seat: UInt8?) -> Party { seat.map { .player(seat: $0) } ?? .bank }
         let (by, with) = (party(q.by), party(q.with))
-        return store.make(
+        let transfers =
             q.offer.gives.map { Transfer(from: by, to: with, resource: $0.resource, amount: $0.amount) }
-                + q.offer.gets.map { Transfer(from: with, to: by, resource: $0.resource, amount: $0.amount) },
-            in: game.index)
+                + q.offer.gets.map { Transfer(from: with, to: by, resource: $0.resource, amount: $0.amount) }
+                + interests(q.offer, by: q.by, with: q.with).map {
+                    Transfer(from: .player(seat: $0.seat), to: .bank, resource: 0, amount: $0.amount)
+                }
+        if transfers.count == 1, let why = q.fee?.reason ?? q.rent.map({ .rent(place: $0) }) {
+            return store.pay(transfers[0], for: why, in: game.index)
+        }
+        return store.make(transfers, in: game.index)
     }
 
     /// The bank and who has no iPhone learn it on this one.
@@ -942,11 +1054,12 @@ final class Tabletop: NSObject {
         stopFeeling()
         latest = pitch
         let q = Question(
-            id: UUID(), by: side(pitch.by), with: seat, offer: pitch.offer, rent: pitch.rent, job: pitch.job)
+            id: UUID(), by: side(pitch.by), with: seat, offer: pitch.offer, rent: pitch.rent, job: pitch.job,
+            fee: pitch.fee)
         proposal = Proposal(id: q.id, with: seat, outcome: nil)
         if !isGuest {
             weigh(q)
-        } else if line?.send(.ask(id: q.id, with: seat, offer: q.offer, rent: q.rent, job: q.job)) != true {
+        } else if line?.send(.ask(id: q.id, with: seat, offer: q.offer, rent: q.rent, job: q.job, fee: q.fee)) != true {
             proposal?.outcome = .lost
         }
     }

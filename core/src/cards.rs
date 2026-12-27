@@ -382,6 +382,19 @@ mod tests {
     }
 
     #[test]
+    fn the_last_one_left_is_the_hidden_one() {
+        // The user has 0 and 1: of the other suspects, only 5 is left.
+        let two = [(1, 2, Mark::Yes), (1, 3, Mark::Yes)];
+        let sheet = Sheet::new(3, HAND, 0, &[], &two);
+        assert_eq!(sheet.solution(), [None; 3]);
+        let three = [two[0], two[1], (2, 4, Mark::Yes)];
+        let sheet = Sheet::new(3, HAND, 0, &[], &three);
+        assert_eq!(sheet.solution(), [Some(5), None, None]);
+        assert_eq!(sheet.mark(1, 5), Mark::No);
+        assert!(!sheet.conflict);
+    }
+
+    #[test]
     fn a_full_hand_has_nothing_else() {
         let by_hand: Vec<_> = [2, 3, 8, 9, 14, 15].map(|c| (1, c, Mark::Yes)).into();
         let sheet = Sheet::new(3, HAND, 0, &[], &by_hand);

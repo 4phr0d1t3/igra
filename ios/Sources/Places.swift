@@ -352,6 +352,121 @@ extension Pitch {
     static var takeJail: Pitch { Pitch(offer: Offer(gets: jail), to: .bank) }
 }
 
+extension Fee {
+    var title: LocalizedStringResource {
+        switch self {
+        case .go: "Pass Go"
+        case .incomeTax: "Income tax"
+        case .luxuryTax: "Luxury tax"
+        case .jail: "Get out of jail"
+        case .repairs: "Repairs"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .go: "arrow.clockwise"
+        case .incomeTax: "doc.text"
+        case .luxuryTax: "sparkles"
+        case .jail: "key"
+        case .repairs: "hammer"
+        }
+    }
+}
+
+extension Reason {
+    /// In the plays of a game.
+    func text(_ names: [String]) -> String {
+        switch self {
+        case .rent(let place): String(localized: "Rent: \(Site.name(place, names))")
+        case .go: String(localized: Fee.go.title)
+        case .incomeTax: String(localized: Fee.incomeTax.title)
+        case .luxuryTax: String(localized: Fee.luxuryTax.title)
+        case .jail: String(localized: Fee.jail.title)
+        case .repairs: String(localized: Fee.repairs.title)
+        }
+    }
+}
+
+/// What the bank pays or charges for where a player lands: one touch, and the
+/// iPhone close to the bank's, which has nothing to accept.
+struct FeeButtons: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    @State private var seat: UInt8?
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        Section("Bank") {
+            SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                ForEach(Fee.fixed, id: \.self) { fee in
+                    button(fee, (fee == .go ? "+" : "−") + fee.amount.formatted(), .pitch(fee.pitch(fee.amount, by: table.by(who))))
+                        .disabled(fee != .go && table.money(who) < fee.amount)
+                }
+                button(.repairs, Repairs.all.map(\.text).joined(separator: " · "), .repairs(who))
+            }
+            .disabled(table.out.contains(who))
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private func button(_ fee: Fee, _ amount: String, _ sheet: Sheet) -> some View {
+        Button {
+            nav.sheet = sheet
+        } label: {
+            VStack(spacing: 6) {
+                Label { Text(fee.title) } icon: { Image(systemName: fee.icon) }
+                    .font(.subheadline.weight(.semibold))
+                Text(verbatim: amount).monospacedDigit()
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
+/// Which card came up; its total is already counted.
+struct RepairsView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    let seat: UInt8
+
+    var body: some View {
+        let buildings = table.estate?.buildings(of: seat) ?? (houses: 0, hotels: 0)
+        List {
+            Section {
+                LabeledContent("Houses") { Text(buildings.houses, format: .number).monospacedDigit() }
+                LabeledContent("Hotels") { Text(buildings.hotels, format: .number).monospacedDigit() }
+            } header: {
+                Text(verbatim: table.name(seat))
+            }
+            Section("What does the card say?") {
+                ForEach(Repairs.all, id: \.self) { card in
+                    let total = card.total(buildings)
+                    NavigationLink {
+                        WhoPage(pitch: Fee.repairs.pitch(total, by: table.by(seat)))
+                    } label: {
+                        LabeledContent {
+                            Text(total, format: .number).monospacedDigit().fontWeight(.semibold)
+                        } label: {
+                            Text("\(Int(card.house)) per house, \(Int(card.hotel)) per hotel")
+                        }
+                    }
+                    .disabled(total == 0 || table.money(seat) < total)
+                }
+            }
+        }
+        .navigationTitle(Text(Fee.repairs.title))
+        .closeButton { dismiss() }
+    }
+}
+
 /// What this iPhone's player has on the board, first in the game's page.
 struct MyPlaces: View {
     @Environment(Tabletop.self) private var table

@@ -182,6 +182,7 @@ impl State {
                 Action::Suggest(s) => said.push(s),
                 Action::Mark { holder, card, mark } => by_hand.push((holder, card, mark)),
                 Action::Move(_)
+                | Action::Pay(..)
                 | Action::Work { .. }
                 | Action::Out { .. }
                 | Action::Step { .. }

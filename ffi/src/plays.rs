@@ -9,7 +9,7 @@ use igra_core::{Play, Suggestion};
 
 use crate::detective::numbers;
 use crate::error::Result;
-use crate::model::{PlayDetail, PlayInfo, SuggestionInput, Transfer};
+use crate::model::{PlayDetail, PlayInfo, Reason, SuggestionInput, Transfer};
 use crate::shelf::{Shelf, State};
 
 #[uniffi::export]
@@ -33,7 +33,7 @@ impl Shelf {
         let mut numbers = numbers(&said).into_iter();
         for play in all {
             let detail = match play.action {
-                Action::Move(m) => {
+                Action::Move(m) | Action::Pay(m, _) => {
                     let transfer = Transfer {
                         from: m.from.into(),
                         to: m.to.into(),
@@ -66,7 +66,7 @@ impl Shelf {
                     }
                     if play.joined
                         && let Some(PlayInfo {
-                            detail: PlayDetail::Moves { transfers },
+                            detail: PlayDetail::Moves { transfers, .. },
                             ..
                         }) = plays.last_mut()
                     {
@@ -75,6 +75,7 @@ impl Shelf {
                     }
                     PlayDetail::Moves {
                         transfers: vec![transfer],
+                        why: why(play.action),
                     }
                 }
                 Action::Suggest(s) => PlayDetail::Suggestion {
@@ -140,6 +141,14 @@ impl Shelf {
         }
         table.remove_each(&last)?;
         Ok(!last.is_empty())
+    }
+}
+
+/// What a payment was for, if it was said.
+fn why(action: Action) -> Option<Reason> {
+    match action {
+        Action::Pay(_, why) => Some(why.into()),
+        _ => None,
     }
 }
 

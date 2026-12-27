@@ -1,7 +1,7 @@
 //! The values Swift gives and gets.
 
-use igra_core::estate::Work;
-use igra_core::play::BANK;
+use igra_core::estate::{PLACES, Work};
+use igra_core::play::{BANK, Why};
 use igra_core::village::Step;
 use igra_core::{Kind, Mark};
 
@@ -108,6 +108,46 @@ pub struct Transfer {
     pub amount: u32,
 }
 
+/// What a payment is for: the rent of a place, or what the board asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Reason {
+    Rent { place: u8 },
+    Go,
+    IncomeTax,
+    LuxuryTax,
+    Jail,
+    Repairs,
+}
+
+impl Reason {
+    pub(crate) fn raw(self) -> Result<Why> {
+        Ok(match self {
+            Self::Rent { place } if usize::from(place) >= PLACES => {
+                return Err(ShelfError::NotFound);
+            }
+            Self::Rent { place } => Why::Rent(place),
+            Self::Go => Why::Go,
+            Self::IncomeTax => Why::IncomeTax,
+            Self::LuxuryTax => Why::LuxuryTax,
+            Self::Jail => Why::Jail,
+            Self::Repairs => Why::Repairs,
+        })
+    }
+}
+
+impl From<Why> for Reason {
+    fn from(w: Why) -> Self {
+        match w {
+            Why::Rent(place) => Self::Rent { place },
+            Why::Go => Self::Go,
+            Why::IncomeTax => Self::IncomeTax,
+            Why::LuxuryTax => Self::LuxuryTax,
+            Why::Jail => Self::Jail,
+            Why::Repairs => Self::Repairs,
+        }
+    }
+}
+
 /// What each player has, by seat and then by resource.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Board {
@@ -197,8 +237,11 @@ pub struct CardSheet {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PlayDetail {
-    /// One or more things that moved together.
-    Moves { transfers: Vec<Transfer> },
+    /// One or more things that moved together, and what for if it was said.
+    Moves {
+        transfers: Vec<Transfer>,
+        why: Option<Reason>,
+    },
     Suggestion {
         /// The one it left in the column of who showed a card, if any.
         number: Option<u32>,

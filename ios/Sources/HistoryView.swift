@@ -123,7 +123,11 @@ struct PlayRow: View {
 
     var body: some View {
         switch play.detail {
-        case .moves(let transfers): moves(transfers)
+        case .moves(let transfers, let why):
+            VStack(alignment: .leading, spacing: 4) {
+                moves(transfers)
+                if let why { Text(verbatim: why.text(store.placeNames)).font(.subheadline).foregroundStyle(.secondary) }
+            }
         case .out(let seat, let transfers):
             VStack(alignment: .leading, spacing: 6) {
                 HStack {

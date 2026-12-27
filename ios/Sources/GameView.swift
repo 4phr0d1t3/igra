@@ -131,6 +131,9 @@ struct TableView: View {
                 if let robber = table.robber { RobberRows(robber: robber) }
                 let estate = store.estate(game.index)
                 let villages = store.villages(game.index)
+                // Without a board nor buildings, touching who pays is enough.
+                let bare = estate == nil && villages == nil
+                Section { PlayerCards(table, only: [table.mySeat], large: true, touch: bare ? { nav.sheet = .transfer(game.index, $0) } : nil) }
                 if let estate { MyPlaces(estate: estate) }
                 Section {
                     if villages != nil {
@@ -139,15 +142,14 @@ struct TableView: View {
                         DealButtons(resources: game.kind == .resources, board: estate != nil)
                     }
                 }
+                if estate != nil { FeeButtons() }
                 Section {
-                    // With places, what moves is theirs, not an amount.
-                    PlayerCards(
-                        players: game.players, has: table.shown, cards: game.players.indices.map { table.cards(UInt8($0)) },
-                        resources: game.kind == .resources, here: table.here, estate: estate, villages: villages, out: table.out,
-                        touch: estate == nil && villages == nil ? { nav.sheet = .transfer(game.index, $0) } : nil)
+                    PlayerCards(table, only: table.others) {
+                        if bare { nav.sheet = .transfer(game.index, $0) } else { nav.open(.player($0)) }
+                    }
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
-                        if estate == nil && villages == nil { Text("Touch who pays.") }
+                        if bare { Text("Touch who pays.") } else { Text(PlayerPage.hint) }
                         if table.here.count == 1 {
                             Text("To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one.")
                         }
@@ -191,11 +193,13 @@ struct GuestView: View {
                 if let seat = table.champion { ChampionRows(seat: seat) }
                 if let auction = game.auction { AuctionRows(auction: auction) }
                 if let robber = game.robber { RobberRows(robber: robber) }
+                Section { PlayerCards(table, only: [table.mySeat], large: true) }
                 if game.villages != nil {
                     Section { VillageButtons() }
                 } else if !game.out.contains(table.mySeat) {
                     if let estate = game.estate { MyPlaces(estate: estate) }
                     Section { DealButtons(resources: game.resources, board: game.estate != nil) }
+                    if game.estate != nil { FeeButtons() }
                 }
             } else {
                 Section {
@@ -207,8 +211,13 @@ struct GuestView: View {
                 }
             }
             Section {
-                PlayerCards(players: game.players, has: game.has, cards: game.cards, resources: game.resources, here: table.here, estate: game.estate,
-                    villages: game.villages, out: game.out)
+                let opens = table.connected && !game.over && (game.estate != nil || game.villages != nil)
+                // Over, or while it looks for the bank, this one's is with the rest.
+                PlayerCards(
+                    table, only: table.connected && !game.over ? table.others : nil,
+                    touch: opens ? { nav.open(.player($0)) } : nil)
+            } footer: {
+                if table.connected && !game.over && (game.estate != nil || game.villages != nil) { Text(PlayerPage.hint) }
             }
             if game.estate != nil && table.connected { AllPlaces() }
             if !game.resources && table.connected { Section { BankruptButton() } }
@@ -221,6 +230,42 @@ struct GuestView: View {
                 }
             }
         }
+    }
+}
+
+/// What another player has, from their card: their places, or what they have
+/// built, and a trade with them.
+struct PlayerPage: View {
+    @Environment(Tabletop.self) private var table
+    let seat: UInt8
+
+    static let hint: LocalizedStringKey = "Touch a player to see what they have, and to trade."
+
+    var body: some View {
+        List {
+            // The game may be gone while this is open.
+            if table.players.indices.contains(Int(seat)) {
+                Section { PlayerCards(table, only: [seat], large: true) }
+                if seat != table.mySeat && [seat, table.mySeat].allSatisfy(table.playing.contains) {
+                    Section {
+                        SheetButton(sheet: .deal(.trade, with: seat), title: Deal.trade.title, icon: Deal.trade.icon, main: true)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
+                }
+                if let estate = table.estate {
+                    let owned = estate.places(of: seat)
+                    let cards = estate.cards(of: seat)
+                    if !owned.isEmpty || cards > 0 {
+                        Section("Properties") {
+                            ForEach(owned, id: \.self) { PlaceRow(place: $0, deed: estate.deeds[Int($0)]) }
+                            if cards > 0 { JailRow(count: cards) }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(Text(verbatim: table.name(seat)))
     }
 }
 
@@ -259,11 +304,16 @@ struct PlayerCards: View {
     var villages: [VillageInfo]?
     /// The seats of who is bankrupt.
     var out: [UInt8] = []
+    /// All of them if none.
+    var only: [UInt8]?
+    /// The whole width, for the one the page is about; their places come
+    /// under it.
+    var large = false
     var touch: ((UInt8) -> Void)?
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
-            ForEach(players.indices, id: \.self) { seat in
+        LazyVGrid(columns: large ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+            ForEach(only.map { $0.map(Int.init) } ?? Array(players.indices), id: \.self) { seat in
                 if let touch {
                     Button { touch(UInt8(seat)) } label: { card(seat) }
                         .buttonStyle(.plain)
@@ -309,12 +359,12 @@ struct PlayerCards: View {
                     .accessibilityValue(Text(Int(villages[seat].points), format: .number))
                 } else if !resources {
                     Text(amounts.first ?? 0, format: .number)
-                        .font(.title2.weight(.semibold))
+                        .font((large ? Font.largeTitle : .title2).weight(.semibold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
             }
-            if let estate { places(estate, UInt8(seat)) }
+            if let estate, !large { places(estate, UInt8(seat)) }
             if let villages, villages.indices.contains(seat) { VillageRow(village: villages[seat]) }
             if resources && amounts.isEmpty && cards.indices.contains(seat) {
                 LabeledContent("Cards in hand") {
@@ -379,5 +429,15 @@ struct PlayerCards: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(Resource.names[i]))
         .accessibilityValue(Text(amount, format: .number))
+    }
+}
+
+extension PlayerCards {
+    /// The ones of the game going on, as this iPhone can see them.
+    init(_ table: Tabletop, only: [UInt8]?, large: Bool = false, touch: ((UInt8) -> Void)? = nil) {
+        self.init(
+            players: table.players, has: table.shown, cards: table.players.indices.map { table.cards(UInt8($0)) },
+            resources: table.resources, here: table.here, estate: table.estate, villages: table.villages, out: table.out,
+            only: only, large: large, touch: touch)
     }
 }

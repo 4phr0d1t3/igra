@@ -22,8 +22,6 @@ final class Store {
     /// The user's own color, red, green and blue (Rust's Vec<u8> arrives as
     /// Data).
     private var accentRGB = Data([0, 0, 0])
-    /// Asks for Face ID, Touch ID or the passcode when the app opens.
-    private(set) var locked = false
 
     @ObservationIgnored private let shelf: Shelf
 
@@ -128,6 +126,11 @@ final class Store {
         attempt { try $0.transfer(game: game, transfers: transfers, now: now) }
     }
 
+    /// The same, for a payment that says what it is for.
+    func pay(_ transfer: Transfer, for why: Reason, in game: UInt32) -> Outcome {
+        attempt { try $0.pay(game: game, transfer: transfer, why: why, now: now) }
+    }
+
     /// Builds, mortgages and the like, with its payment.
     func work(_ work: WorkKind, on place: UInt8, in game: UInt32) -> Outcome {
         attempt { try $0.work(game: game, place: place, work: work, now: now) }
@@ -216,7 +219,6 @@ final class Store {
     private func readPreferences() {
         accentIndex = shelf.accent()
         accentRGB = shelf.accentRgb()
-        locked = shelf.locked()
     }
 
     func setAccent(_ index: UInt8) {
@@ -231,11 +233,6 @@ final class Store {
         // The picker's colors can be outside sRGB.
         func byte(_ x: CGFloat) -> UInt8 { UInt8((min(max(x, 0), 1) * 255).rounded()) }
         run { try $0.setAccentRgb(red: byte(r), green: byte(g), blue: byte(b)) }
-        readPreferences()
-    }
-
-    func setLocked(_ on: Bool) {
-        run { try $0.setLocked(locked: on) }
         readPreferences()
     }
 

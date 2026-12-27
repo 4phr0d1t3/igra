@@ -1,12 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Settings, in groups as the iPhone's: appearance, and privacy and data.
+/// Settings, in groups as the iPhone's: appearance, and the backup.
 struct SettingsView: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
-    /// The lock was turned on, but the iPhone has no passcode.
-    @State private var noPasscode = false
 
     /// "Igra 1.0.0 (42)": the build number is the workflow's run.
     private static let version: String = {
@@ -34,30 +32,9 @@ struct SettingsView: View {
                     NavigationLink(value: Page.data) {
                         SettingsLabel("Backup", symbol: "externaldrive")
                     }
-                    Toggle(
-                        isOn: Binding(
-                            get: { store.locked },
-                            set: { on in
-                                if on && !LockCover.available {
-                                    noPasscode = true
-                                } else {
-                                    store.setLocked(on)
-                                }
-                            })
-                    ) {
-                        SettingsLabel(LockCover.title, symbol: "lock")
-                    }
-                    .tint(store.accent)
-                } header: {
-                    Text("Privacy and data")
                 } footer: {
                     Text(verbatim: Self.version)
                 }
-            }
-            .alert("Set a passcode first", isPresented: $noPasscode) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("Igra uses your iPhone's Face ID, Touch ID or passcode. Turn on a passcode in the iPhone's Settings.")
             }
             .navigationTitle("Settings")
             .toolbar {

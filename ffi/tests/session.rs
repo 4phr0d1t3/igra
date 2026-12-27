@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use igra_ffi::{
-    CardMark, GameKind, NewGame, Party, PlayDetail, Shelf, ShelfError, StepKind, SuggestionInput,
-    Transfer, WorkKind,
+    CardMark, GameKind, NewGame, Party, PlayDetail, Reason, Shelf, ShelfError, StepKind,
+    SuggestionInput, Transfer, WorkKind,
 };
 
 const NOW: i64 = 1_798_000_000;
@@ -496,4 +496,36 @@ fn the_robber_takes_a_card() {
     shelf.undo(game).unwrap();
     assert_eq!(has(1), [1, 0, 0, 0, 0]);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_payment_says_what_it_is_for() {
+    let (dir, shelf) = open("reasons");
+    let game = shelf
+        .add_game(new(GameKind::Money, &["Yo", "Ana"], &[]), NOW)
+        .unwrap();
+    let rent = Reason::Rent { place: 21 };
+    shelf
+        .pay(game, go(seat(1), seat(0), 0, 50), rent, NOW)
+        .unwrap();
+    let tax = go(seat(1), Party::Bank, 0, 100);
+    shelf.pay(game, tax, Reason::LuxuryTax, NOW).unwrap();
+    shelf.transfer(game, vec![tax], NOW).unwrap();
+    let said: Vec<Option<Reason>> = shelf
+        .plays(game)
+        .unwrap()
+        .into_iter()
+        .map(|p| match p.detail {
+            PlayDetail::Moves { why, .. } => why,
+            _ => panic!("only payments"),
+        })
+        .collect();
+    assert_eq!(said, [Some(rent), Some(Reason::LuxuryTax), None]);
+    assert_eq!(shelf.board(game, None).unwrap().has, [[1550], [1250]]);
+    let nowhere = Reason::Rent { place: 28 };
+    assert_eq!(
+        shelf.pay(game, tax, nowhere, NOW),
+        Err(ShelfError::NotFound)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -7,7 +7,7 @@ use igra_core::purse::Refused;
 use igra_core::{Game, Move, Play, Purses, Villages};
 
 use crate::error::{Result, ShelfError};
-use crate::model::{Board, Transfer};
+use crate::model::{Board, Reason, Transfer};
 use crate::shelf::{Shelf, State};
 
 #[allow(clippy::needless_pass_by_value)] // UniFFI hands every argument over owned.
@@ -37,33 +37,15 @@ impl Shelf {
     /// `NotFound`, `Finished`, `NothingToMove`, `NotEnough`, `NotAllowed`,
     /// `TooMuch`, or I/O failures.
     pub fn transfer(&self, game: u32, transfers: Vec<Transfer>, now: i64) -> Result<()> {
-        let mut s = self.lock();
-        let g = s.going_on(game)?;
-        let count = s.player_count(game);
-        if transfers.is_empty() {
-            return Err(ShelfError::NothingToMove);
-        }
-        let mut standing = s.standing(game, g, None)?;
-        let mut plays = Vec::with_capacity(transfers.len());
-        for t in transfers {
-            let m = Move {
-                from: t.from.raw(count)?,
-                to: t.to.raw(count)?,
-                resource: t.resource,
-                amount: t.amount,
-            };
-            if standing.is_out(m.from) || standing.is_out(m.to) {
-                return Err(ShelfError::NotAllowed);
-            }
-            standing.apply(m)?;
-            plays.push(Play {
-                time: now,
-                joined: !plays.is_empty(),
-                action: Action::Move(m),
-            });
-        }
-        s.plays(game)?.add_all(plays)?;
-        Ok(())
+        self.lock().transfer(game, &transfers, None, now)
+    }
+
+    /// As `transfer`, for one payment that says what it is for.
+    ///
+    /// # Errors
+    /// The same.
+    pub fn pay(&self, game: u32, transfer: Transfer, why: Reason, now: i64) -> Result<()> {
+        self.lock().transfer(game, &[transfer], Some(why), now)
     }
 }
 
@@ -95,6 +77,43 @@ impl Standing {
 }
 
 impl State {
+    /// Moves it all as one play, or nothing.
+    fn transfer(
+        &mut self,
+        game: u32,
+        transfers: &[Transfer],
+        why: Option<Reason>,
+        now: i64,
+    ) -> Result<()> {
+        let g = self.going_on(game)?;
+        let count = self.player_count(game);
+        if transfers.is_empty() {
+            return Err(ShelfError::NothingToMove);
+        }
+        let why = why.map(Reason::raw).transpose()?;
+        let mut standing = self.standing(game, g, None)?;
+        let mut plays = Vec::with_capacity(transfers.len());
+        for t in transfers {
+            let m = Move {
+                from: t.from.raw(count)?,
+                to: t.to.raw(count)?,
+                resource: t.resource,
+                amount: t.amount,
+            };
+            if standing.is_out(m.from) || standing.is_out(m.to) {
+                return Err(ShelfError::NotAllowed);
+            }
+            standing.apply(m)?;
+            plays.push(Play {
+                time: now,
+                joined: !plays.is_empty(),
+                action: why.map_or(Action::Move(m), |why| Action::Pay(m, why)),
+            });
+        }
+        self.plays(game)?.add_all(plays)?;
+        Ok(())
+    }
+
     pub(crate) fn standing(
         &mut self,
         index: u32,
@@ -111,7 +130,7 @@ impl State {
         };
         for play in self.first_plays(index, plays)? {
             match play.action {
-                Action::Move(m) => standing.apply(m)?,
+                Action::Move(m) | Action::Pay(m, _) => standing.apply(m)?,
                 Action::Work { place, work } => standing.estate.work(place, work)?,
                 Action::Out { seat } => standing.out[usize::from(seat)] = true,
                 Action::Step { seat, step } => standing.villages.apply(seat, step)?,

@@ -15,9 +15,7 @@ struct IgraApp: App {
         WindowGroup {
             switch opened {
             case .success(let store):
-                // The lock reads the store: inside its environment.
                 RootView()
-                    .modifier(AppLock())
                     .environment(store)
                     .environment(Shared.tabletop)
                     .task { await finishPendingTips() }

@@ -51,12 +51,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- The lock in Settings. This text is translated in each
-	     InfoPlist.strings. -->
-	<key>NSFaceIDUsageDescription</key>
-	<string>Igra uses Face ID to keep your games private.</string>
 	<!-- The players' iPhones in the same game (Tabletop.swift): how close they
-	     are, and the connection between them. Translated as the one above. -->
+	     are, and the connection between them. Translated in each
+	     InfoPlist.strings. -->
 	<key>NSNearbyInteractionUsageDescription</key>
 	<string>Igra uses the distance between iPhones to know which one you bring close.</string>
 	<key>NSLocalNetworkUsageDescription</key>
