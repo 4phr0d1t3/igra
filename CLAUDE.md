@@ -17,12 +17,12 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 - Si `MARKETING_VERSION` ya está aprobada o publicada, subirla antes de desplegar.
 - Solo prueba en el iPhone Duo: cuidar también el diseño del iPhone normal, vertical y horizontal.
 
-## Estado (26 de diciembre de 2026)
+## Estado (27 de diciembre de 2026)
 
 - Datos y lógica en Rust: listos, con pruebas y `clippy`.
 - Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. **Aún no se han compilado** en Xcode ni probado en un iPhone (solo se revisó la sintaxis, los nombres del puente y las traducciones).
 - El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` (de cristal, todas del mismo blanco puro) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
-- Falta en Apple: Bundle ID `io.github.4phr0d1t3.igra`, perfil "Igra App Store", la app en App Store Connect y las 4 propinas. Falta en GitHub: los 4 secretos (`IOS_P12_BASE64`, `IOS_P12_PASSWORD`, `IOS_PROFILE_BASE64`, `ASC_KEY_P8`), los de Surca con el perfil de Igra.
+- Ya están el Bundle ID, el perfil "Igra App Store", la app en App Store Connect y los 4 secretos del repo (los mismos de Surca, con el perfil de Igra; dónde están los originales lo dice el `CLAUDE.md` de Tally). Faltan las 4 propinas.
 - Las traducciones nuevas no las ha revisado un nativo.
 
 ## Nombre
