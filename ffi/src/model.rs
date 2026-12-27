@@ -44,6 +44,8 @@ pub struct GameInfo {
     pub kind: GameKind,
     /// In turn order, from the user.
     pub players: Vec<String>,
+    /// Their pieces or colors, by seat (`NewGame::looks`).
+    pub looks: Vec<u8>,
     /// Unix time.
     pub started: i64,
     pub finished: bool,
@@ -61,6 +63,10 @@ pub struct NewGame {
     pub kind: GameKind,
     /// In turn order, from the user.
     pub players: Vec<String>,
+    /// The piece of each one in a game of money, 1 to 12, or their color in
+    /// a detective's, 1 to 6: by seat, 0 for none, each for one player only.
+    /// It may be empty.
+    pub looks: Vec<u8>,
     /// Money each one starts with.
     pub start: u32,
     /// The user's cards, for a detective's game.
@@ -176,8 +182,8 @@ pub struct SuggestionInput {
 pub struct Square {
     pub mark: CardMark,
     /// The suggestions this player answered with one of three cards, this
-    /// one among them, without it being known which. Each player has their
-    /// own numbers, from 1.
+    /// one among them, without it being known which; where they have it,
+    /// also those that said so. Each player has their own numbers, from 1.
     pub numbers: Vec<u32>,
     /// Marked by the user's hand, and not only worked out.
     pub own: bool,

@@ -66,6 +66,8 @@ struct NewGameForm: View {
     private struct Entry: Identifiable {
         let id = UUID()
         var name = ""
+        /// Their piece or color, if this kind of game has them.
+        var look: UInt8 = 0
     }
 
     @State private var players = [Entry(), Entry(), Entry()]
@@ -104,13 +106,21 @@ struct NewGameForm: View {
         Form {
             Section {
                 ForEach($players) { $player in
-                    TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
-                        .textContentType(.givenName)
+                    HStack(spacing: 12) {
+                        if player.look > 0 {
+                            LookPicker(kind: kind, look: Binding(get: { player.look }, set: { wear($0, player.id) }))
+                        }
+                        TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
+                            .textContentType(.givenName)
+                    }
                 }
                 .onDelete { if players.count - $0.count >= kind.fewest { players.remove(atOffsets: $0) } }
                 .onMove { players.move(fromOffsets: $0, toOffset: $1) }
                 if players.count < kind.most {
-                    Button("Add player", systemImage: "plus") { players.append(Entry()) }
+                    Button("Add player", systemImage: "plus") {
+                        players.append(Entry())
+                        dress()
+                    }
                 }
             } header: {
                 Text("Players")
@@ -180,6 +190,7 @@ struct NewGameForm: View {
             let game = NewGame(
                 kind: kind,
                 players: players.map(\.name),
+                looks: Data(players.map(\.look)),
                 start: start,
                 hand: Data(hand.sorted()),
                 extra: Data(extraSeats),
@@ -188,11 +199,33 @@ struct NewGameForm: View {
         }
     }
 
-    /// The same people as last time.
+    /// The same people as last time, each with what they had in the last
+    /// game of this kind.
     private func remember() {
-        guard let last = store.games.first else { return }
-        players = last.players.prefix(kind.most).map { Entry(name: $0) }
-        while players.count < kind.fewest { players.append(Entry()) }
+        if let last = store.games.first {
+            players = last.players.prefix(kind.most).map { Entry(name: $0) }
+            while players.count < kind.fewest { players.append(Entry()) }
+        }
+        if let same = store.games.first(where: { $0.kind == kind }) {
+            for (name, look) in zip(same.players, same.looks) where !players.contains(where: { $0.look == look }) {
+                if let i = players.firstIndex(where: { $0.name == name && $0.look == 0 }) { players[i].look = look }
+            }
+        }
+        dress()
+    }
+
+    /// The first piece or color left, for whoever has none.
+    private func dress() {
+        for i in players.indices where players[i].look == 0 {
+            players[i].look = (0..<kind.looks).map { UInt8($0 + 1) }.first { look in !players.contains { $0.look == look } } ?? 0
+        }
+    }
+
+    /// Another piece or color for a player: whoever had it gets theirs.
+    private func wear(_ look: UInt8, _ id: UUID) {
+        guard let me = players.firstIndex(where: { $0.id == id }) else { return }
+        if let other = players.firstIndex(where: { $0.look == look }) { players[other].look = players[me].look }
+        players[me].look = look
     }
 }
 

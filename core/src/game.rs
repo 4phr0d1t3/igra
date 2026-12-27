@@ -25,6 +25,8 @@
 //! |--------|----------|--------------------------------------------------|
 //! | 0      | flags    | u8: 1 used                                       |
 //! | 1      | seat     | u8: turn order, from 0 (the user)                |
+//! | 2      | look     | u8: their piece (money) or color (detective),    |
+//! |        |          | from 1; 0 none                                   |
 //! | 4..8   | game     | u32: index of the game                           |
 //! | 8..12  | name     | u32: id of its text, 0 none                      |
 //! | rest   | reserved | zero                                             |
@@ -144,6 +146,9 @@ impl Slot for Game {
 pub struct Player {
     pub game: u32,
     pub seat: u8,
+    /// Their piece in a game of money, or their color in a detective's, from
+    /// 1; 0 if they have none, as before there were any.
+    pub look: u8,
     pub name: u32,
 }
 
@@ -155,6 +160,7 @@ impl Slot for Player {
         let mut b = [0; 32];
         b[0] = USED;
         b[1] = self.seat;
+        b[2] = self.look;
         put(&mut b, 4, self.game.to_le_bytes());
         put(&mut b, 8, self.name.to_le_bytes());
         b
@@ -167,6 +173,7 @@ impl Slot for Player {
         Ok(Self {
             game: u32::from_le_bytes(field(b, 4)),
             seat: b[1],
+            look: b[2],
             name: u32::from_le_bytes(field(b, 8)),
         })
     }
@@ -197,6 +204,7 @@ mod tests {
         let player = Player {
             game: 7,
             seat: 5,
+            look: 3,
             name: 12,
         };
         assert_eq!(Player::from_bytes(&player.to_bytes()).unwrap(), player);

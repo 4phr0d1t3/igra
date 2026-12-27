@@ -43,6 +43,9 @@ struct GameView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Undo", systemImage: "arrow.uturn.backward") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
+                if game.kind == .detective {
+                    Button("Rumor", systemImage: "questionmark.bubble") { nav.sheet = .rumor(game.index) }
+                }
             }
         }
     }
@@ -118,13 +121,11 @@ struct TableView: View {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     let game: GameInfo
-    /// What is being written on a detective's sheet.
-    @State private var draft = SuggestionDraft()
 
     var body: some View {
         List {
             if game.kind == .detective {
-                CardRows(game: game, plays: nil, draft: $draft)
+                CardRows(game: game, plays: nil, writing: true)
             } else {
                 if let seat = table.champion { ChampionRows(seat: seat) }
                 if let auction = table.auction { AuctionRows(auction: auction) }
@@ -165,19 +166,7 @@ struct TableView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Only the bar: the sheet stays still.
-            Group {
-                if !draft.isEmpty {
-                    SuggestionBar(game: game, draft: $draft)
-                } else if game.kind == .detective {
-                    SheetBar(game: game)
-                }
-            }
-            .animation(.default, value: draft.isEmpty)
-        }
-        // Whose turn it should be, until the user says otherwise.
-        .onChange(of: draft.isEmpty) { _, empty in
-            if !empty { draft.asker = store.nextAsker(game) }
+            if game.kind == .detective { SheetBar(game: game) }
         }
     }
 }
@@ -300,6 +289,8 @@ struct GuestMenu: View {
 /// upright, two where they fit.
 struct PlayerCards: View {
     let players: [String]
+    /// Their pieces, by seat, in a game of money.
+    let looks: [UInt8]
     /// Nothing for those whose resources are a secret.
     let has: [[UInt32]]
     /// How many each one has, to say it then.
@@ -340,6 +331,9 @@ struct PlayerCards: View {
         let amounts = has.indices.contains(seat) ? has[seat] : []
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
+                if !resources && looks.indices.contains(seat) {
+                    LookBadge(kind: .money, look: looks[seat], size: large ? 40 : 32)
+                }
                 Text(verbatim: players[seat])
                     .font(.headline)
                     .lineLimit(1)
@@ -443,7 +437,7 @@ extension PlayerCards {
     /// The ones of the game going on, as this iPhone can see them.
     init(_ table: Tabletop, only: [UInt8]?, large: Bool = false, touch: ((UInt8) -> Void)? = nil) {
         self.init(
-            players: table.players, has: table.shown, cards: table.players.indices.map { table.cards(UInt8($0)) },
+            players: table.players, looks: table.looks, has: table.shown, cards: table.players.indices.map { table.cards(UInt8($0)) },
             resources: table.resources, here: table.here, estate: table.estate, villages: table.villages, out: table.out,
             only: only, large: large, touch: touch)
     }

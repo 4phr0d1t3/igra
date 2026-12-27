@@ -56,6 +56,7 @@ impl Shelf {
                 index,
                 kind: g.kind.into(),
                 players: s.names(index),
+                looks: s.looks(index),
                 started: g.started,
                 finished: g.finished,
                 length: g.length,
@@ -69,7 +70,7 @@ impl Shelf {
     /// Starts a game at `now` and returns its index.
     ///
     /// # Errors
-    /// `GameGoingOn`, `EmptyName`, `Players`, `NotFound` for a card that does
+    /// `GameGoingOn`, `EmptyName`, `Players`, `InvalidLook`, `NotFound` for a card that does
     /// not exist, `InvalidHand`, or I/O failures.
     pub fn add_game(&self, game: NewGame, now: i64) -> Result<u32> {
         let mut s = self.lock();
@@ -90,15 +91,17 @@ impl Shelf {
         } else {
             (0, 0)
         };
+        let looks = looks(&game.looks, kind, count)?;
 
         let ids = s.texts.add_all(&players)?;
         // The game goes last: until then nothing points to the rest.
         let index = s.games.next_index();
         let seats = (0u8..)
-            .zip(&ids)
-            .map(|(seat, &name)| Player {
+            .zip(ids.iter().zip(looks))
+            .map(|(seat, (&name, look))| Player {
                 game: index,
                 seat,
+                look,
                 name,
             })
             .collect();
@@ -261,6 +264,12 @@ impl State {
             .collect()
     }
 
+    fn looks(&self, game: u32) -> Vec<u8> {
+        let mut seats: Vec<_> = self.seats(game).map(|(_, p)| (p.seat, p.look)).collect();
+        seats.sort_unstable();
+        seats.into_iter().map(|(_, look)| look).collect()
+    }
+
     /// The plays of a game, open until another one is asked for.
     pub(crate) fn plays(&mut self, game: u32) -> Result<&mut Table<Play>> {
         let open = match self.plays.take() {
@@ -280,6 +289,28 @@ fn most_players(kind: Kind) -> usize {
         Kind::Money => MAX_PLAYERS,
         Kind::Resources | Kind::Detective => 6,
     }
+}
+
+/// The piece or color of each player, none for whoever has none.
+fn looks(given: &[u8], kind: Kind, players: usize) -> Result<Vec<u8>> {
+    let most = match kind {
+        Kind::Money => 12,
+        Kind::Resources => 0,
+        Kind::Detective => 6,
+    };
+    let mut taken = 0u16;
+    for &look in given.iter().filter(|&&look| look != 0) {
+        if look > most || taken >> look & 1 == 1 {
+            return Err(ShelfError::InvalidLook);
+        }
+        taken |= 1 << look;
+    }
+    if given.len() > players {
+        return Err(ShelfError::InvalidLook);
+    }
+    let mut looks = given.to_vec();
+    looks.resize(players, 0);
+    Ok(looks)
 }
 
 /// The user's cards, one bit each: as many as a player can get.

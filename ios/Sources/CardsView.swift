@@ -1,38 +1,47 @@
 import SwiftUI
 
-/// The detective's sheet: a row per card and a column per each of the other
-/// players, plus one for the hidden cards. The user has none: the names of
-/// their cards are crossed out. Rust fills in what follows from the suggestions; a
-/// square touched is marked by hand, and the names touched are what someone
-/// asks for.
+/// The detective's sheet, ruled as the paper one: a row per card and a column
+/// per each of the other players, plus one for the hidden cards. The user has
+/// none: the names of their cards are crossed out. Rust fills in what follows
+/// from the suggestions, written in `RumorForm`; a square touched is marked by
+/// hand.
 struct CardRows: View {
     /// The least Apple asks for what is touched.
     private static let square: CGFloat = 44
 
     @Environment(Store.self) private var store
-    @Environment(Nav.self) private var nav
     let game: GameInfo
     let plays: UInt32?
-    /// None in a finished game: there is nothing to write.
-    var draft: Binding<SuggestionDraft>?
-
-    /// Where there is room, the squares stand beside the card's name;
-    /// elsewhere under it, sharing the whole width.
-    private var width: CGFloat? { nav.wide ? (others.count > 4 ? Self.square : 60) : nil }
+    /// Not in a finished game: there is nothing to write.
+    var writing = false
 
     private var others: ArraySlice<UInt8> { game.seats.dropFirst() }
+
+    /// What the longest name of a card takes: its column is no wider, and
+    /// the squares share the rest.
+    private func room(_ sheet: CardSheet) -> CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let names = (0..<UInt8(21)).map { card in
+            (Card.name(card) as NSString).size(withAttributes: [.font: font]).width + (isMine(card, sheet) ? 20 : 0)
+        }
+        return ceil(names.max() ?? 0) + 13
+    }
+
+    private func tint(_ seat: UInt8) -> Color? {
+        game.looks.count > Int(seat) ? Shade.column(Array(game.looks)[Int(seat)]) : nil
+    }
 
     var body: some View {
         if let sheet = store.sheet(game.index, plays: plays) {
             // While it is written, `SheetBar` says it: what came and went over
             // the sheet moved the squares under the finger.
-            if draft == nil && sheet.conflict {
+            if !writing && sheet.conflict {
                 Section {
                     Label("Something doesn't add up: check the last things you wrote.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 }
             }
-            if draft == nil && sheet.solution.contains(where: { $0 != nil }) {
+            if !writing && sheet.solution.contains(where: { $0 != nil }) {
                 Section("Solution") {
                     ForEach(sheet.solution.compactMap { $0 }, id: \.self) { card in
                         Label {
@@ -43,145 +52,138 @@ struct CardRows: View {
                     }
                 }
             }
-            ForEach(Card.groups, id: \.cards) { group in
-                Section(group.title) {
-                    names(sheet)
-                    ForEach(group.cards, id: \.self) { row($0, sheet) }
+            let room = room(sheet)
+            Section {
+                ForEach(Card.groups, id: \.cards) { group in
+                    band(group.title, sheet, room)
+                    ForEach(group.cards, id: \.self) { row($0, sheet, room) }
                 }
             }
         }
     }
 
-    /// Whose each column is, over the squares, and how many of their cards
-    /// are known.
-    private func names(_ sheet: CardSheet) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            if width != nil { Spacer(minLength: 0) }
-            ForEach(others, id: \.self) { seat in
-                VStack(spacing: 2) {
-                    Text(verbatim: game.name(seat))
-                    Text(verbatim: sheet.hands[Int(seat)].text).monospacedDigit()
-                }
+    /// Over each kind of card, its name, whose each column is and how many
+    /// of their cards are known.
+    private func band(_ title: LocalizedStringKey, _ sheet: CardSheet, _ room: CGFloat) -> some View {
+        let short = initials(others.map(game.name))
+        return ruled(room) {
+            // Not to be taken for the name of a card.
+            Text(title)
+                .font(.caption.weight(.heavy))
+                .textCase(.uppercase)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityElement(children: .combine)
-                .column(width)
+                .minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+        } squares: {
+            ForEach(others, id: \.self) { seat in
+                SeatHead(name: game.name(seat), short: short[Int(seat) - 1], hand: sheet.hands[Int(seat)].text)
+                    .square(tint(seat), 0.35)
             }
             Image(systemName: "questionmark")
+                .font(.headline)
                 .accessibilityLabel("Hidden")
-                .column(width)
+                .square(nil)
         }
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+        .background(Color(uiColor: .systemGray4))
     }
 
-    private func row(_ card: UInt8, _ sheet: CardSheet) -> some View {
-        let layout = width == nil
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
+    private func row(_ card: UInt8, _ sheet: CardSheet, _ room: CGFloat) -> some View {
         let mine = isMine(card, sheet)
-        return layout {
-            title(card, sheet)
-            if mine {
-                eyes(sheet.squares[Int(card)])
-            } else {
-                HStack(spacing: 4) {
-                    ForEach(others, id: \.self) { seat in
-                        cell(card, seat, sheet.squares[Int(card)][Int(seat)])
+        let squares = sheet.squares[Int(card)]
+        return ruled(room) {
+            name(card, sheet)
+        } squares: {
+            ForEach(others, id: \.self) { seat in
+                Group {
+                    if mine {
+                        eye(seat, squares[Int(seat)].seen)
+                    } else {
+                        cell(card, seat, squares[Int(seat)])
                     }
+                }
+                .square(tint(seat), 0.14)
+            }
+            Group {
+                if mine {
+                    Color.clear
+                } else {
                     cell(card, nil, sheet.hidden[Int(card)])
                 }
             }
+            .square(nil)
         }
-        .listRowInsets(EdgeInsets(top: width == nil ? 0 : 6, leading: 16, bottom: width == nil && mine ? 0 : 6, trailing: 16))
+        // Crosses out a card of the user's, all along.
+        .overlay {
+            if mine { Rectangle().fill(Color.secondary).frame(height: 1.5).allowsHitTesting(false) }
+        }
+    }
+
+    /// A row of the sheet, with its line under it.
+    private func ruled(_ room: CGFloat, @ViewBuilder _ name: () -> some View, @ViewBuilder squares: () -> some View) -> some View {
+        RuledRow(room: room) {
+            name()
+                .padding(.leading, 8)
+                .padding(.trailing, 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            squares()
+        }
+        .overlay(alignment: .bottom) { Color(uiColor: .separator).frame(height: 1) }
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
     }
 
     private func isMine(_ card: UInt8, _ sheet: CardSheet) -> Bool { sheet.squares[Int(card)][0].mark == .yes }
 
-    /// The card's name; while the game goes on, touching it is to ask for it.
-    @ViewBuilder
-    private func title(_ card: UInt8, _ sheet: CardSheet) -> some View {
-        if let draft {
-            let picked = draft.wrappedValue.has(card)
-            Button { draft.wrappedValue.touch(card) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(picked ? store.accent : Color.secondary)
-                    name(card, sheet)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(picked ? .isSelected : [])
-        } else {
-            name(card, sheet)
-        }
-    }
-
-    /// In the row of a card of the user's, whom they showed it to. Nobody
-    /// else can have it: there is nothing to mark.
-    private func eyes(_ squares: [Square]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(others, id: \.self) { seat in
-                let seen = squares[Int(seat)].seen
-                Image(systemName: "eye.fill")
-                    .font(.footnote)
-                    .opacity(seen ? 1 : 0)
-                    .accessibilityLabel(Text(verbatim: game.name(seat)))
-                    .accessibilityValue(Text("You showed them this card"))
-                    .accessibilityHidden(!seen)
-                    .column(width)
-            }
-            // The column of the hidden ones.
-            Color.clear.frame(height: 1).column(width)
-        }
-        // Beside the name the line goes on, under the eyes. Under it, their
-        // place is kept: the rows do not move when one comes.
-        .offset(y: width == nil ? -4 : -12)
-        .frame(height: width == nil ? 20 : Self.square)
-        .overlay { if width != nil { line.padding(.leading, -4) } }
-    }
-
-    /// Crosses out a card of the user's.
-    private var line: some View {
-        Rectangle().fill(Color.secondary).frame(height: 1.5).allowsHitTesting(false)
+    /// In the row of a card of the user's, whether they showed it to that
+    /// player. Nobody else can have it: there is nothing to mark.
+    private func eye(_ seat: UInt8, _ seen: Bool) -> some View {
+        Image(systemName: "eye.fill")
+            .font(.footnote)
+            .opacity(seen ? 1 : 0)
+            // Over the line.
+            .offset(y: -12)
+            .accessibilityLabel(Text(verbatim: game.name(seat)))
+            .accessibilityValue(Text("You showed them this card"))
+            .accessibilityHidden(!seen)
     }
 
     private func name(_ card: UInt8, _ sheet: CardSheet) -> some View {
         let mine = isMine(card, sheet)
         let out = sheet.hidden[Int(card)].mark == .no
-        return HStack(spacing: 6) {
-            if mine { Image(systemName: "person.fill").font(.footnote).accessibilityHidden(true) }
-            Text(verbatim: Card.name(card))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .strikethrough(out && !mine)
+        let title = CardName(card: card).strikethrough(out && !mine)
+        // With six players on an iPhone held upright there is only room for
+        // the name: the line across says it is the user's.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                if mine { Image(systemName: "person.fill").font(.footnote).accessibilityHidden(true) }
+                title
+            }
+            title
         }
         .foregroundStyle(out ? Color.secondary : Color.primary)
-        .frame(maxWidth: .infinity, minHeight: Self.square, alignment: .leading)
-        .overlay { if mine { line } }
         // Who has it, where its column can't say it.
         .accessibilityValue(mine ? Text("You") : Text(verbatim: ""))
     }
 
-    /// A touch goes from a check to a cross, and to nothing. What is worked
-    /// out is not touched.
+    /// A touch goes from nothing to a cross, to a check and to nothing: who
+    /// doesn't have a card is known far more often than who does. What is
+    /// worked out is not touched.
     @ViewBuilder
     private func cell(_ card: UInt8, _ seat: UInt8?, _ known: Square) -> some View {
         // The hidden card found is what it is all for: never faint.
         let faint = !known.own && !(seat == nil && known.mark == .yes)
-        let face = MarkSquare(mark: known.mark, numbers: known.numbers, faint: faint, width: width, height: Self.square)
+        let face = MarkSquare(mark: known.mark, numbers: known.numbers, faint: faint)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: seat.map(game.name) ?? String(localized: "Hidden")))
             .accessibilityValue(value(known))
-        if draft == nil || (known.mark != .unknown && !known.own) {
+        if !writing || (known.mark != .unknown && !known.own) {
             face
         } else {
             Button {
                 let next: CardMark = switch known.mark {
-                case .unknown: .yes
-                case .yes: .no
-                case .no: .unknown
+                case .unknown: .no
+                case .no: .yes
+                case .yes: .unknown
                 }
                 store.mark(next, card: card, seat: seat, in: game.index)
             } label: {
@@ -192,11 +194,12 @@ struct CardRows: View {
     }
 
     private func value(_ known: Square) -> Text {
-        switch known.mark {
-        case .yes: Text("Has it")
-        case .no: Text("Doesn't have it")
-        case .unknown: Text(verbatim: known.numbers.map(String.init).joined(separator: ", "))
+        let mark: [String] = switch known.mark {
+        case .yes: [String(localized: "Has it")]
+        case .no: [String(localized: "Doesn't have it")]
+        case .unknown: []
         }
+        return Text(verbatim: (mark + known.numbers.map(String.init)).joined(separator: ", "))
     }
 }
 
@@ -205,29 +208,42 @@ extension HandInfo {
     var text: String { "\(known)/\(fewest)" + (fewest == most ? "" : "–\(most)") }
 }
 
-/// A check, a cross, the numbers of the suggestions, or nothing. What was
-/// worked out, and so is not touched, is fainter than the user's own marks.
+/// One row while it is short, or two as even as they can be: "1 2" over
+/// "3 4", and "1 2 3" over "4 5".
+func evenRows(_ numbers: [UInt32]) -> String {
+    let words = numbers.map(String.init)
+    let line = words.joined(separator: " ")
+    guard line.count > 5 else { return line }
+    let half = (words.count + 1) / 2
+    return words.prefix(half).joined(separator: " ") + "\n"
+        + words.dropFirst(half).joined(separator: " ")
+}
+
+/// A check or a cross, with the numbers of the suggestions in its corner;
+/// only the numbers, or nothing. What was worked out, and so is not touched,
+/// is fainter than the user's own marks.
 struct MarkSquare: View {
     let mark: CardMark
     let numbers: [UInt32]
     var faint = false
-    /// All there is if none.
-    let width: CGFloat?
-    let height: CGFloat
+    /// Its height, and what its icon goes with.
+    var size: CGFloat = 44
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(mark == .yes ? Color.green.opacity(faint ? 0.25 : 1) : Color(uiColor: .tertiarySystemFill))
+            // All of the square, up to its lines.
+            if mark == .yes { Color.green.opacity(faint ? 0.35 : 1) }
             switch mark {
             case .yes:
-                Glyph(name: "checkmark", size: height)
+                Glyph(name: "checkmark", size: size)
                     .foregroundStyle(faint ? Color.green : Color.white)
+                    .offset(y: numbers.isEmpty ? 0 : -2)
             case .no:
-                Glyph(name: "xmark", size: height * 0.8)
+                Glyph(name: "xmark", size: size * 0.8)
                     .foregroundStyle(faint ? Color.secondary.opacity(0.5) : Color.primary)
+                    .offset(y: numbers.isEmpty ? 0 : -2)
             case .unknown:
-                Text(verbatim: numbers.map(String.init).joined(separator: " "))
+                Text(verbatim: evenRows(numbers))
                     .font(numbers.count < 3 ? .title3.weight(.semibold) : .callout.weight(.semibold))
                     .foregroundStyle(.tint)
                     .lineLimit(2)
@@ -236,24 +252,113 @@ struct MarkSquare: View {
                     .padding(2)
             }
         }
-        .column(width)
-        .frame(height: height)
-    }
-}
-
-extension View {
-    /// As wide as `width`, or an equal part of what there is.
-    @ViewBuilder
-    fileprivate func column(_ width: CGFloat?) -> some View {
-        if let width {
-            frame(width: width)
-        } else {
-            frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, minHeight: size, maxHeight: .infinity)
+        .overlay(alignment: .bottomLeading) {
+            // Where the mark came from, or what it leaves for the others:
+            // the next ones go to the right.
+            if mark != .unknown && !numbers.isEmpty {
+                Text(verbatim: numbers.map(String.init).joined(separator: " "))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(mark == .yes && !faint ? Color.white : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 4)
+            }
         }
     }
 }
 
-/// The suggestion being written on the sheet: its cards, one of each kind,
+extension View {
+    /// A square of the sheet: its player's color behind it, and the line at
+    /// its left.
+    fileprivate func square(_ color: Color?, _ strength: Double = 0) -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background((color ?? .clear).opacity(color == nil ? 0 : strength))
+            .overlay(alignment: .leading) { Color(uiColor: .separator).frame(width: 1) }
+    }
+}
+
+/// A row of the sheet: the card's name, no wider than `room`, and its
+/// squares, which share the rest. Where it is tight the names give way, so
+/// that the squares keep the least Apple asks for; and at last the squares.
+private struct RuledRow: Layout {
+    private static let square: CGFloat = 44
+    private static let fewest: CGFloat = 84
+
+    let room: CGFloat
+
+    private func widths(_ total: CGFloat, _ count: Int) -> (name: CGFloat, square: CGFloat) {
+        let squares = CGFloat(max(count - 1, 1))
+        let name = min(room, max(Self.fewest, total - Self.square * squares))
+        return (name, max(total - name, 0) / squares)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let total = proposal.replacingUnspecifiedDimensions().width
+        let widths = widths(total, subviews.count)
+        let heights = subviews.indices.map { i in
+            subviews[i].sizeThatFits(ProposedViewSize(width: i == 0 ? widths.name : widths.square, height: nil)).height
+        }
+        return CGSize(width: total, height: max(heights.max() ?? 0, Self.square))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = widths(bounds.width, subviews.count)
+        var x = bounds.minX
+        for i in subviews.indices {
+            let width = i == 0 ? widths.name : widths.square
+            subviews[i].place(
+                at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width
+        }
+    }
+}
+
+/// The name of a card, whole: in two rows where one is not enough, or smaller
+/// if it is a single word.
+private struct CardName: View {
+    let card: UInt8
+
+    var body: some View {
+        let name = Card.name(card)
+        Text(verbatim: name)
+            .lineLimit(name.contains(" ") ? 2 : 1)
+            .minimumScaleFactor(0.5)
+    }
+}
+
+/// Whose a column is, by their initial, and how many of their cards are
+/// known. Held, it says the whole name.
+private struct SeatHead: View {
+    let name: String
+    let short: String
+    let hand: String
+    @State private var named = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(verbatim: short).font(.headline)
+            Text(verbatim: hand).font(.caption2).monospacedDigit()
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.3) { named = true }
+        .popover(isPresented: $named) {
+            Text(verbatim: name)
+                .font(.headline)
+                .padding(16)
+                .presentationCompactAdaptation(.popover)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: hand))
+    }
+}
+
+/// The suggestion being written: its cards, one of each kind,
 /// who asks and who showed one.
 struct SuggestionDraft {
     enum Shower: Hashable {
@@ -274,8 +379,6 @@ struct SuggestionDraft {
     var shower = Shower.unsaid { didSet { shown = nil } }
     /// Which one, if the user knows.
     var shown: UInt8?
-
-    var isEmpty: Bool { cards.allSatisfy { $0 == nil } }
 
     /// The user sees the card only if they asked or showed it.
     var seen: Bool {
@@ -304,8 +407,7 @@ struct SuggestionDraft {
     }
 }
 
-/// Under the sheet, always there while nothing is asked: how to begin, that
-/// something is wrong, or the hidden cards found so far.
+/// Under the sheet, always there: how to begin, that something is wrong, or the hidden cards found so far.
 struct SheetBar: View {
     @Environment(Store.self) private var store
     let game: GameInfo
@@ -313,7 +415,7 @@ struct SheetBar: View {
     var body: some View {
         Group {
             if store.plays(game.index).isEmpty {
-                Text("Touch the names of the three cards someone asks for, and then who showed one. Touch a square to mark it.")
+                Text("Touch the bubble with a question mark when someone asks for three cards. Touch a square to mark it. Hold an initial to see the name.")
                     .foregroundStyle(.secondary)
             } else if let sheet = store.sheet(game.index, plays: nil) {
                 if sheet.conflict {
@@ -325,7 +427,7 @@ struct SheetBar: View {
             }
         }
         .font(.subheadline)
-        .lineLimit(3)
+        .lineLimit(4)
         .minimumScaleFactor(0.7)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal, 16)
@@ -350,89 +452,80 @@ struct SheetBar: View {
     }
 }
 
-/// Under the sheet while a suggestion is written: who asks, who showed a
-/// card and which one.
-struct SuggestionBar: View {
+/// What someone asks for: who asks, the three cards, who showed one and, if
+/// the user saw it, which. Everything in sight, one touch each.
+struct RumorForm: View {
     @Environment(Store.self) private var store
-    @Environment(Nav.self) private var nav
-    let game: GameInfo
-    @Binding var draft: SuggestionDraft
-
-    private var cards: [UInt8] { draft.cards.compactMap { $0 } }
+    @Environment(\.dismiss) private var dismiss
+    let index: UInt32
+    @State private var draft = SuggestionDraft()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                names
-                buttons
-            }
-            if nav.wide {
-                // Side by side: an iPhone lying down has little height.
-                HStack(alignment: .top, spacing: 16) { fields }
-            } else {
-                fields
+        Form {
+            if let game = store.game(index) {
+                choices("Who asks") {
+                    ForEach(game.seats, id: \.self) { seat in
+                        choice(game.name(seat), draft.asker == seat) { draft.asker = seat }
+                    }
+                }
+                ForEach(Card.groups, id: \.cards) { group in
+                    choices(group.title) {
+                        ForEach(group.cards, id: \.self) { card in
+                            choice(Card.name(card), draft.has(card)) { draft.touch(card) }
+                        }
+                    }
+                }
+                choices("Who showed a card") {
+                    ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) { seat in
+                        choice(game.name(seat), draft.shower == .seat(seat)) { draft.shower = .seat(seat) }
+                    }
+                    choice(String(localized: "Nobody"), draft.shower == .nobody) { draft.shower = .nobody }
+                }
+                // The last one: nothing moves when it comes.
+                let asked = draft.cards.compactMap { $0 }
+                if draft.seen && !asked.isEmpty {
+                    choices("Card shown") {
+                        ForEach(asked, id: \.self) { card in
+                            choice(Card.name(card), draft.shown == card) { draft.shown = draft.shown == card ? nil : card }
+                        }
+                    }
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
+        // Whose turn it should be, until the user says otherwise.
+        .onAppear { if let game = store.game(index) { draft.asker = store.nextAsker(game) } }
+        .navigationTitle("Rumor")
+        .formButtons(save: "Save", ready: draft.input != nil) {
+            if let input = draft.input, store.suggest(input, in: index) { dismiss() }
+        }
     }
 
-    private var names: some View {
-        Text(verbatim: cards.map(Card.name).joined(separator: ", "))
-            .font(.headline)
-            .lineLimit(2)
-            .minimumScaleFactor(0.7)
-            .frame(minWidth: 90, maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var buttons: some View {
-        HStack(spacing: 12) {
-            RoundButton(systemImage: "xmark", label: "Cancel") { draft = SuggestionDraft() }
-            RoundButton(systemImage: "checkmark", label: "Save", tint: .green) {
-                if let input = draft.input, store.suggest(input, in: game.index) { draft = SuggestionDraft() }
-            }
-            .disabled(draft.input == nil)
-            .opacity(draft.input == nil ? 0.4 : 1)
+    private func choices(_ title: LocalizedStringKey, @ViewBuilder _ buttons: () -> some View) -> some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8, content: buttons)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+        } header: {
+            Text(title)
         }
     }
 
     @ViewBuilder
-    private var fields: some View {
-        field("Who asks") {
-            Picker("Who asks", selection: $draft.asker) {
-                ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag($0) }
-            }
+    private func choice(_ name: String, _ picked: Bool, _ pick: @escaping () -> Void) -> some View {
+        let button = Button(action: pick) {
+            // All of the same height, with one row or two.
+            Text(verbatim: name)
+                .font(.subheadline)
+                .lineLimit(name.contains(" ") ? 2 : 1)
+                .minimumScaleFactor(0.6)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 38)
         }
-        field("Who showed a card") {
-            // None is picked until it is said.
-            Picker("Who showed a card", selection: $draft.shower) {
-                ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) {
-                    Text(verbatim: game.name($0)).tag(SuggestionDraft.Shower.seat($0))
-                }
-                Text("Nobody").tag(SuggestionDraft.Shower.nobody)
-            }
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        if picked {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered).tint(.primary)
         }
-        if draft.seen {
-            field("Card shown") {
-                Picker("Card shown", selection: $draft.shown) {
-                    ForEach(cards, id: \.self) { Text(verbatim: Card.name($0)).tag(UInt8?.some($0)) }
-                }
-            }
-        }
-    }
-
-    private func field(_ title: LocalizedStringKey, @ViewBuilder picker: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            picker()
-                .pickerStyle(.segmented)
-                .labelsHidden()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -41,6 +41,8 @@ enum Sheet: Identifiable, Hashable {
     /// Moves money or resources, from that player if one was touched.
     case transfer(UInt32, UInt8?)
     case note(UInt32)
+    /// What someone asks for in a detective's game.
+    case rumor(UInt32)
     /// Money or resources with another player, or with the bank.
     case deal(Deal, with: UInt8? = nil)
     /// A place of the board, and its cards to get out of jail.
@@ -321,6 +323,9 @@ struct Rail: View {
     private var page: some View {
         if nav.tab == .game && nav.page == nil {
             if let game = store.current {
+                if game.kind == .detective {
+                    RoundButton(systemImage: "questionmark.bubble", label: "Rumor") { nav.sheet = .rumor(game.index) }
+                }
                 RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
                 RoundMenu(systemImage: "ellipsis", label: "More") { GameMenu(game: game) }
@@ -561,6 +566,7 @@ struct SheetView: View {
             case .newGame(let kind): NewGameForm(kind: kind)
             case .transfer(let game, let from): TransferForm(index: game, from: from)
             case .note(let game): NoteForm(index: game)
+            case .rumor(let game): RumorForm(index: game)
             case .deal(let deal, let with): DealForm(deal: deal, with: with)
             case .place(let place): PlaceView(place: place)
             case .jail: JailView()

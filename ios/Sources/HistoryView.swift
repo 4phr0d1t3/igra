@@ -85,7 +85,7 @@ struct PastGamePage: View {
                     Section {
                         let board = store.board(index, plays: UInt32(shown))
                         PlayerCards(
-                            players: game.players, has: board.has, resources: game.kind == .resources,
+                            players: game.players, looks: Array(game.looks), has: board.has, resources: game.kind == .resources,
                             estate: store.estate(index, plays: UInt32(shown)),
                             villages: store.villages(index, plays: UInt32(shown)), out: Array(board.out))
                     }
@@ -179,7 +179,10 @@ struct PlayRow: View {
                 Text(verbatim: Card.name(card))
                 Spacer()
                 if let seat { Text(verbatim: game.name(seat)) } else { Text("Hidden") }
-                MarkSquare(mark: mark, numbers: [], width: 28, height: 28)
+                MarkSquare(mark: mark, numbers: [], size: 28)
+                    .frame(width: 28)
+                    .background(Color(uiColor: .tertiarySystemFill))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
     }

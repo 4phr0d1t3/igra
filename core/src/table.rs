@@ -167,6 +167,7 @@ mod tests {
         Player {
             game: 0,
             seat: 1,
+            look: 0,
             name,
         }
     }

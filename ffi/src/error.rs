@@ -31,6 +31,8 @@ pub enum ShelfError {
     InvalidSuggestion,
     /// The user's cards are more or fewer than a player can get.
     InvalidHand,
+    /// A piece or color there is not, or two players with the same.
+    InvalidLook,
     /// Not an Igra backup, or one from a newer version.
     InvalidBackup,
 }
@@ -50,6 +52,7 @@ impl std::fmt::Display for ShelfError {
             Self::NotAllowed => "not allowed by the board's rules",
             Self::InvalidSuggestion => "a suggestion that cannot be",
             Self::InvalidHand => "not a number of cards a player can have",
+            Self::InvalidLook => "not a piece or color each player can have",
             Self::InvalidBackup => "not an Igra backup",
         })
     }

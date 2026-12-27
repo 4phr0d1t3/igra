@@ -262,7 +262,7 @@ final class Store {
         case .InvalidHand: String(localized: "Check how many cards you marked as yours.")
         case .InvalidBackup: String(localized: "This is not an Igra backup, or it is from a newer version.")
         case .Io(let message): message
-        case .NotFound, .Finished, .NothingToMove, .TooMuch, .InvalidSuggestion, nil: "\(error)"
+        case .NotFound, .Finished, .NothingToMove, .TooMuch, .InvalidSuggestion, .InvalidLook, nil: "\(error)"
         }
     }
 }

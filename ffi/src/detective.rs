@@ -27,11 +27,10 @@ impl Shelf {
             .collect();
         let sheet = Sheet::new(players, g.hand, g.extra, &said, &by_hand);
 
-        let open: Vec<(u32, Suggestion)> = numbers(&said)
+        let numbered: Vec<(u32, Suggestion)> = numbers(&said)
             .into_iter()
             .zip(said)
             .filter_map(|(number, s)| Some((number?, s)))
-            .filter(|(_, s)| sheet.is_open(s))
             .collect();
         // The last one of a square is the one that counts.
         let own = |holder: u8, card: u8| {
@@ -42,10 +41,12 @@ impl Shelf {
         };
         let square = |seat: u8, card: u8| {
             let mark = sheet.mark(seat, card);
-            let numbers = open
+            let numbers = numbered
                 .iter()
                 .filter(|(_, s)| {
-                    mark == Mark::Unknown && s.shower == Some(seat) && s.cards.contains(&card)
+                    s.shower == Some(seat)
+                        && s.cards.contains(&card)
+                        && (mark == Mark::Yes || sheet.is_open(s))
                 })
                 .map(|(number, _)| *number)
                 .collect();

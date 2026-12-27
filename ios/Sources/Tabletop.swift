@@ -196,6 +196,8 @@ struct SharedGame: Codable, Equatable {
     var id: Int64
     var resources: Bool
     var players: [String]
+    /// Their pieces, by seat.
+    var looks: [UInt8]
     /// By seat and then by resource. Resources are secret: only this
     /// iPhone's, and of the others how many cards.
     var has: [[UInt32]]
@@ -367,6 +369,7 @@ final class Tabletop: NSObject {
     /// The game is on another iPhone.
     var isGuest: Bool { store.current == nil && joined != nil }
     var players: [String] { isGuest ? joined?.players ?? [] : store.current?.players ?? [] }
+    var looks: [UInt8] { isGuest ? joined?.looks ?? [] : store.current.map { Array($0.looks) } ?? [] }
     var mySeat: UInt8 { isGuest ? joined?.seat ?? 0 : 0 }
     var resources: Bool { isGuest ? joined?.resources == true : store.current?.kind == .resources }
     var estate: EstateInfo? { isGuest ? joined?.estate : store.current.flatMap { store.estate($0.index) } }
@@ -596,7 +599,7 @@ final class Tabletop: NSObject {
         let has = store.board(game.index).has
         let secret = game.kind == .resources
         return SharedGame(
-            id: game.started, resources: secret, players: game.players,
+            id: game.started, resources: secret, players: game.players, looks: Array(game.looks),
             has: secret ? has.indices.map { seat.map(Int.init) == $0 ? has[$0] : [] } : has,
             cards: secret ? has.map { $0.reduce(0, +) } : [], estate: store.estate(game.index),
             placeNames: game.board ? store.placeNames : [], auction: bidding,

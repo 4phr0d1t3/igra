@@ -25,6 +25,7 @@ fn new(kind: GameKind, players: &[&str], hand: &[u8]) -> NewGame {
     NewGame {
         kind,
         players: players.iter().map(|p| (*p).to_owned()).collect(),
+        looks: vec![],
         start: 1500,
         hand: hand.to_vec(),
         extra: vec![],
@@ -371,7 +372,9 @@ fn a_detectives_game() {
     shelf.mark(game, Some(2), 8, CardMark::No, NOW).unwrap();
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[14][2].mark, CardMark::Yes);
-    assert_eq!(sheet.squares[14][2].numbers.len(), 0);
+    // The number stays where it was the card, and leaves the others.
+    assert_eq!(sheet.squares[14][2].numbers, [1]);
+    assert_eq!(sheet.squares[8][2].numbers.len(), 0);
     assert_eq!(sheet.hidden[14].mark, CardMark::No);
     assert!(!sheet.conflict);
     // One of Luis's six, and Ana has seen card 6.
@@ -400,6 +403,14 @@ fn a_detectives_game() {
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[3][1].numbers, [1]);
     assert_eq!(sheet.squares[4][2].numbers, [2]);
+    // Ruled out, the number is still on the other two.
+    shelf.mark(game, Some(2), 4, CardMark::No, NOW).unwrap();
+    let sheet = shelf.sheet(game, None).unwrap();
+    assert_eq!(sheet.squares[4][2].mark, CardMark::No);
+    for card in [4, 10, 16] {
+        assert_eq!(sheet.squares[card][2].numbers, [2]);
+    }
+    shelf.undo(game).unwrap();
 
     // Touching a square again and again is one play, or none.
     let count = || shelf.plays(game).unwrap().len();
@@ -528,4 +539,41 @@ fn a_payment_says_what_it_is_for() {
         Err(ShelfError::NotFound)
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn each_player_has_their_own_piece() {
+    let (dir, shelf) = open("looks");
+    let with = |kind, looks: &[u8], hand: &[u8]| NewGame {
+        looks: looks.to_vec(),
+        ..new(kind, &["Me", "Ana", "Luis"], hand)
+    };
+    for looks in [&[1, 1][..], &[13], &[1, 2, 3, 4]] {
+        assert_eq!(
+            shelf.add_game(with(GameKind::Money, looks, &[]), NOW),
+            Err(ShelfError::InvalidLook)
+        );
+    }
+    assert_eq!(
+        shelf.add_game(with(GameKind::Resources, &[1], &[]), NOW),
+        Err(ShelfError::InvalidLook)
+    );
+    let hand = [0, 1, 6, 7, 12, 13];
+    assert_eq!(
+        shelf.add_game(with(GameKind::Detective, &[7], &hand), NOW),
+        Err(ShelfError::InvalidLook)
+    );
+
+    let game = shelf
+        .add_game(with(GameKind::Money, &[12, 0, 3], &[]), NOW)
+        .unwrap();
+    drop(shelf);
+    let shelf = again(&dir);
+    assert_eq!(shelf.games()[0].looks, [12, 0, 3]);
+    shelf.finish_game(game, None, NOW).unwrap();
+    // Without them, as in the games from before.
+    shelf
+        .add_game(with(GameKind::Detective, &[], &hand), NOW + 1)
+        .unwrap();
+    assert_eq!(shelf.games()[0].looks, [0, 0, 0]);
 }
