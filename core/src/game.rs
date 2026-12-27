@@ -9,7 +9,7 @@
 //! | 2      | board    | u8: 1 with the classic board (money), or with    |
 //! |        |          | what each one builds (resources)                 |
 //! | 3      | winner   | u8: their seat and 1 more; 0 nobody              |
-//! | 4..8   | name     | u32: id of its text                              |
+//! | 4..8   | name     | u32: id of its text, 0 none: since build 5, none |
 //! | 8..11  | hand     | u24: the user's cards, one bit each (detective)  |
 //! | 11     | extra    | u8: the seats with one card more, one bit each;  |
 //! |        |          | 0 if it is not known (detective)                 |

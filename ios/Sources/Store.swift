@@ -100,6 +100,14 @@ final class Store {
         run { _ = try $0.addGame(game: game, now: now) }
     }
 
+    /// Who asks next in a detective's game: the one after the last who did.
+    func nextAsker(_ game: GameInfo) -> UInt8 {
+        for play in plays(game.index).reversed() {
+            if case .suggestion(_, let said) = play.detail { return (said.asker + 1) % UInt8(game.players.count) }
+        }
+        return 0
+    }
+
     /// Without a winner if nobody won.
     func finish(_ game: UInt32, winner: UInt8?) { run { try $0.finishGame(game: game, winner: winner, now: now) } }
     func resume(_ game: UInt32) -> Bool { run { try $0.resumeGame(game: game) } }
@@ -123,6 +131,11 @@ final class Store {
     /// Builds, mortgages and the like, with its payment.
     func work(_ work: WorkKind, on place: UInt8, in game: UInt32) -> Outcome {
         attempt { try $0.work(game: game, place: place, work: work, now: now) }
+    }
+
+    /// Several buildings on the color of `place`, with their payment.
+    func build(_ houses: Data, on place: UInt8, in game: UInt32) -> Outcome {
+        attempt { try $0.build(game: game, place: place, houses: houses, now: now) }
     }
 
     /// Builds with resources, with its cost.

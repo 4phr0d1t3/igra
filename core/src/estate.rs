@@ -246,6 +246,40 @@ impl Estate {
         Ok(())
     }
 
+    /// Builds at once on the places of the color of `place`: `houses` says
+    /// how many more on each one, in the board's order. Returns the place of
+    /// each building, in the order they go up.
+    ///
+    /// # Errors
+    /// Why it cannot be done; nothing changes then.
+    pub fn build(&mut self, place: u8, houses: &[u8]) -> Result<Vec<u8>, Refused> {
+        let group = BOARD.get(usize::from(place)).ok_or(Refused::Unknown)?.group;
+        let mut left: Vec<(u8, u8)> = (0u8..)
+            .zip(&BOARD)
+            .filter(|(_, p)| p.group == group)
+            .map(|(place, _)| place)
+            .zip(houses.iter().copied())
+            .collect();
+        let size = BOARD.iter().filter(|p| p.group == group).count();
+        if houses.len() != size || houses.iter().all(|&n| n == 0) {
+            return Err(Refused::NotAllowed);
+        }
+        let mut after = self.clone();
+        let mut built = Vec::new();
+        while left.iter().any(|&(_, n)| n > 0) {
+            // The lowest first: if none can go up, they are not even.
+            let (place, n) = left
+                .iter_mut()
+                .find(|(place, n)| *n > 0 && after.can(*place, Work::Build))
+                .ok_or(Refused::NotAllowed)?;
+            after.work(*place, Work::Build)?;
+            built.push(*place);
+            *n -= 1;
+        }
+        *self = after;
+        Ok(built)
+    }
+
     /// Moves a place or cards to get out of jail.
     ///
     /// # Errors
@@ -370,6 +404,29 @@ mod tests {
         e.work(0, Work::Sell).unwrap();
         assert!(!e.can(0, Work::Sell) && e.can(1, Work::Sell));
         assert!(!e.can(22, Work::Build) && !e.can(5, Work::Mortgage));
+    }
+
+    #[test]
+    fn many_buildings_at_once() {
+        let mut e = Estate::new(2);
+        for place in 2..5 {
+            give(&mut e, BANK, 0, place).unwrap();
+        }
+        let before = e.clone();
+        for wrong in [&[2, 0, 0][..], &[0, 0, 0], &[1, 1], &[6, 6, 6]] {
+            assert_eq!(e.build(3, wrong), Err(Refused::NotAllowed));
+        }
+        assert_eq!(e.build(200, &[1]), Err(Refused::Unknown));
+        assert_eq!(e, before);
+        assert_eq!(e.build(3, &[1, 1, 2]), Ok(vec![2, 3, 4, 4]));
+        assert_eq!(e.build(2, &[4, 4, 3]).unwrap().len(), 11);
+        assert!(e.deeds()[2..5].iter().all(|d| d.level == HOTEL));
+        assert_eq!(e.build(2, &[1, 0, 0]), Err(Refused::NotAllowed));
+        // Stations have no houses.
+        for place in 22..26 {
+            give(&mut e, BANK, 0, place).unwrap();
+        }
+        assert_eq!(e.build(22, &[1, 0, 0, 0]), Err(Refused::NotAllowed));
     }
 
     #[test]

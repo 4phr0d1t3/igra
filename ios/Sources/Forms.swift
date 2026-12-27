@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// A circle that is checked when touched, for what is chosen among several.
+/// What is turned on and off, as in Settings, keeps the system's switch.
+struct CheckStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 12) {
+                configuration.label.foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+
+extension ToggleStyle where Self == CheckStyle {
+    static var check: CheckStyle { CheckStyle() }
+}
+
 extension View {
     /// Cancel and a green button that saves, for a form in a sheet.
     func formButtons(save: LocalizedStringKey, ready: Bool, action: @escaping () -> Void) -> some View {
@@ -31,18 +57,17 @@ private struct FormButtons: ViewModifier {
     }
 }
 
-/// Starts a game: what kind, who plays and with what.
+/// Starts a game of that kind: who plays and with what.
 struct NewGameForm: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    let kind: GameKind
 
     private struct Entry: Identifiable {
         let id = UUID()
         var name = ""
     }
 
-    @State private var kind = GameKind.money
-    @State private var name = ""
     @State private var players = [Entry(), Entry(), Entry()]
     @State private var start: UInt32 = 1500
     @State private var hand: Set<UInt8> = []
@@ -78,16 +103,6 @@ struct NewGameForm: View {
     var body: some View {
         Form {
             Section {
-                Picker("Kind of game", selection: $kind) {
-                    ForEach(GameKind.all, id: \.self) { kind in
-                        Label { Text(kind.title) } icon: { kind.icon }.tag(kind)
-                    }
-                }
-                TextField("Name", text: $name, prompt: Text(kind.title))
-            } footer: {
-                Text(kind.about)
-            }
-            Section {
                 ForEach($players) { $player in
                     TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
                         .textContentType(.givenName)
@@ -112,6 +127,16 @@ struct NewGameForm: View {
                 }
             }
             if kind == .detective {
+                Section {
+                    LabeledContent("Cards in hand") {
+                        // "2/6", or "2/4–5" if some get one more.
+                        Text(verbatim: "\(hand.count)/\(fits.lowerBound)" + (fits.count > 1 ? "–\(fits.upperBound)" : ""))
+                            .monospacedDigit()
+                            .foregroundStyle(hand.count > fits.upperBound ? Color.red : Color.secondary)
+                    }
+                } footer: {
+                    Text("Check the cards in your hand.")
+                }
                 ForEach(Card.groups, id: \.cards) { group in
                     Section {
                         ForEach(group.cards, id: \.self) { card in
@@ -121,11 +146,12 @@ struct NewGameForm: View {
                             ) {
                                 Text(verbatim: Card.name(card))
                             }
+                            .toggleStyle(.check)
+                            // No more than were dealt.
+                            .disabled(!hand.contains(card) && hand.count >= fits.upperBound)
                         }
                     } header: {
                         Text(group.title)
-                    } footer: {
-                        if group.cards == Card.rooms { Text("Turn on the cards in your hand.") }
                     }
                 }
                 if extras > 0 {
@@ -137,6 +163,7 @@ struct NewGameForm: View {
                             ) {
                                 if player.name.isEmpty { Text("Player") } else { Text(verbatim: player.name) }
                             }
+                            .toggleStyle(.check)
                             .disabled(!extra.contains(player.id) && extraSeats.count >= extras)
                         }
                     } header: {
@@ -148,16 +175,10 @@ struct NewGameForm: View {
             }
         }
         .onAppear(perform: remember)
-        .onChange(of: kind) {
-            while players.count < kind.fewest { players.append(Entry()) }
-            if players.count > kind.most { players.removeLast(players.count - kind.most) }
-        }
-        .navigationTitle("New game")
+        .navigationTitle(Text(kind.title))
         .formButtons(save: "Start", ready: ready) {
-            let named = name.trimmingCharacters(in: .whitespaces)
             let game = NewGame(
                 kind: kind,
-                name: named.isEmpty ? String(localized: kind.title) : named,
                 players: players.map(\.name),
                 start: start,
                 hand: Data(hand.sorted()),
@@ -170,8 +191,8 @@ struct NewGameForm: View {
     /// The same people as last time.
     private func remember() {
         guard let last = store.games.first else { return }
-        players = last.players.map { Entry(name: $0) }
-        kind = last.kind
+        players = last.players.prefix(kind.most).map { Entry(name: $0) }
+        while players.count < kind.fewest { players.append(Entry()) }
     }
 }
 
@@ -229,7 +250,7 @@ struct TransferForm: View {
                         }
                     }
                     Section {
-                        Toggle("In return", isOn: $trading)
+                        Toggle("In return", isOn: $trading).toggleStyle(.check)
                         if trading {
                             ResourcePicker(resource: $returned)
                             Stepper(value: $returnedAmount, in: 1...99) {

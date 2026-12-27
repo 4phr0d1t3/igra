@@ -24,7 +24,6 @@ fn again(dir: &std::path::Path) -> Arc<Shelf> {
 fn new(kind: GameKind, players: &[&str], hand: &[u8]) -> NewGame {
     NewGame {
         kind,
-        name: " Friday ".to_owned(),
         players: players.iter().map(|p| (*p).to_owned()).collect(),
         start: 1500,
         hand: hand.to_vec(),
@@ -87,10 +86,7 @@ fn a_game_with_money() {
     assert_eq!(shelf.undo(game), Err(ShelfError::Finished));
 
     let info = again(&dir).games().remove(0);
-    assert_eq!(
-        (info.name.as_str(), info.note.as_str()),
-        ("Friday", "Good one")
-    );
+    assert_eq!(info.note, "Good one");
     assert_eq!(info.players, ["Me", "Ana", "Luis"]);
     assert_eq!((info.finished, info.length), (true, 3600));
     assert_eq!(info.winner, Some(1));
@@ -143,7 +139,7 @@ fn a_game_on_the_board() {
         shelf.plays(game).unwrap()[2].detail,
         PlayDetail::Work {
             seat: 0,
-            place: 1,
+            places: vec![1],
             work: WorkKind::Build,
             amount: 50
         }
@@ -151,6 +147,27 @@ fn a_game_on_the_board() {
     // The house and what it cost, together.
     shelf.undo(game).unwrap();
     assert_eq!((estate().deeds[1].level, money()[0]), (0, 1395));
+
+    // Several at once, paid and undone together.
+    assert_eq!(
+        shelf.build(game, 0, vec![0, 2], NOW),
+        Err(ShelfError::NotAllowed)
+    );
+    shelf.build(game, 0, vec![1, 2], NOW).unwrap();
+    let levels = || estate().deeds[..2].iter().map(|d| d.level).collect();
+    let now: Vec<u8> = levels();
+    assert_eq!((now, money()[0]), (vec![1, 2], 1395 - 150));
+    assert_eq!(
+        shelf.plays(game).unwrap()[2].detail,
+        PlayDetail::Work {
+            seat: 0,
+            places: vec![0, 1, 1],
+            work: WorkKind::Build,
+            amount: 150
+        }
+    );
+    shelf.undo(game).unwrap();
+    assert_eq!((levels(), money()[0]), (vec![0, 0], 1395));
 
     shelf.work(game, 0, WorkKind::Mortgage, NOW).unwrap();
     shelf

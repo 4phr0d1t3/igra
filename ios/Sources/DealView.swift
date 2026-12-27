@@ -154,7 +154,7 @@ struct DealForm: View {
         }
         .onAppear { typing = deal != .trade }
         .navigationTitle(deal.title)
-        .modifier(NextButtons(pitch: pitch, ready: !pitch.offer.isEmpty))
+        .proposes(pitch, ready: !pitch.offer.isEmpty)
     }
 
     /// Money, and what the player has that can change hands.
@@ -179,9 +179,10 @@ struct DealForm: View {
                             }
                         }
                     }
+                    .toggleStyle(.check)
                 }
                 if estate.cards(of: seat) > 0 {
-                    Toggle("Get out of jail card", isOn: has(side, Thing.jail))
+                    Toggle("Get out of jail card", isOn: has(side, Thing.jail)).toggleStyle(.check)
                 }
             }
         }
@@ -210,25 +211,110 @@ struct DealForm: View {
     }
 }
 
-/// Goes from choosing what to bringing the iPhones close.
-struct NextButtons: ViewModifier {
+extension View {
+    /// Under a form where a proposal is written: as soon as it is `ready`,
+    /// the other iPhone can be brought close.
+    func proposes(_ pitch: Pitch, ready: Bool) -> some View {
+        modifier(Proposes(pitch: ready ? pitch : nil))
+    }
+}
+
+private struct Proposes: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    let pitch: Pitch
-    let ready: Bool
-    @State private var choosing = false
+    @Environment(Tabletop.self) private var table
+    let pitch: Pitch?
 
     func body(content: Content) -> some View {
         content
+            // What was sent does not change while they answer.
+            .disabled(table.proposal != nil)
+            .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Next") { choosing = true }.disabled(!ready)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let pitch { DealBar(pitch: pitch) }
+            }
+            .animation(.default, value: pitch == nil)
+            .modifier(Dealing(pitch: pitch, atOnce: false))
+    }
+}
+
+/// `CloseRows` in a bar, always in sight while the rest is chosen.
+private struct DealBar: View {
+    @Environment(Tabletop.self) private var table
+    let pitch: Pitch
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let proposal = table.proposal {
+                HStack(spacing: 12) {
+                    ProposalRows(proposal: proposal, cancel: again, again: again)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 44)
+            } else if pitch.to == .bank && !table.canFeel(.bank) {
+                // There is nobody to choose nor to come close to.
+                Button { table.propose(pitch, with: nil) } label: { Text("Confirm").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(.green)
+            } else {
+                let close = table.canFeel(pitch.to)
+                let targets = table.targets(pitch)
+                let felt = close ? targets.filter { table.isHere($0, pitch) } : []
+                let named = targets.filter { !felt.contains($0) }
+                if close {
+                    HStack(spacing: 12) {
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                            .font(.title)
+                            .foregroundStyle(.tint)
+                            .symbolEffect(.pulse)
+                        Text(pitch.to == .bank ? CloseRows.bank : CloseRows.player)
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Menu {
+                            Section("If it doesn't work, choose who") {
+                                ForEach(felt, id: \.self) { who($0) }
+                            }
+                        } label: {
+                            Image(systemName: "questionmark.circle").font(.title2).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("If it doesn't work, choose who")
+                    }
+                }
+                if !named.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(close ? CloseRows.without : CloseRows.choose).font(.caption).foregroundStyle(.secondary)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(named, id: \.self) { who($0) }
+                            }
+                        }
+                        .scrollIndicators(.hidden)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
             }
-            .navigationDestination(isPresented: $choosing) { WhoPage(pitch: pitch) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+    }
+
+    private func who(_ seat: UInt8?) -> some View {
+        Button { table.propose(pitch, with: seat) } label: { Text(verbatim: table.name(seat)) }
+    }
+
+    /// Takes it back, and waits for the iPhones to come close again.
+    private func again() {
+        table.withdraw()
+        table.feel(pitch)
     }
 }
 
@@ -247,6 +333,8 @@ struct WhoPage: View {
                 switch pitch.job {
                 case .work(let place, let work)?:
                     LabeledContent(work.title) { Text(verbatim: Site.name(place, table.placeNames)) }
+                case .houses(let place, let houses)?:
+                    LabeledContent("Build") { Text(verbatim: Site.text(Job.places(place, houses), table.placeNames)) }
                 case .build(let step)?:
                     Label { Text(step.title) } icon: { Image(systemName: step.icon) }
                 case .steal?:
@@ -269,19 +357,28 @@ struct WhoPage: View {
     }
 }
 
+extension Job {
+    /// The place of each building.
+    static func places(_ place: UInt8, _ houses: Data) -> [UInt8] {
+        zip(Site.mates(place), houses).flatMap { Array(repeating: $0, count: Int($1)) }
+    }
+}
+
 /// While `pitch` is on screen, the first iPhone brought close gets it.
 struct Dealing: ViewModifier {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     /// None while there is nothing to propose.
     let pitch: Pitch?
+    /// Where the bank can't be felt, asks it without waiting.
+    var atOnce = true
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if let pitch { table.start(pitch) } }
+            .onAppear { if let pitch { start(pitch) } }
             .onDisappear { if let pitch { table.withdraw(pitch) } }
             .onChange(of: pitch) { old, now in
-                if let now { table.start(now) } else if let old { table.withdraw(old) }
+                if let now { start(now) } else if let old { table.withdraw(old) }
             }
             .onChange(of: table.proposal?.outcome) { _, now in
                 guard now == .done, pitch != nil else { return }
@@ -293,6 +390,10 @@ struct Dealing: ViewModifier {
             .sensoryFeedback(.impact, trigger: table.proposal?.id) { _, now in pitch != nil && now != nil }
             .sensoryFeedback(.success, trigger: table.proposal?.outcome) { _, now in pitch != nil && now == .done }
     }
+
+    private func start(_ pitch: Pitch) {
+        if atOnce { table.start(pitch) } else { table.feel(pitch) }
+    }
 }
 
 extension Tabletop {
@@ -300,6 +401,23 @@ extension Tabletop {
     /// nobody to choose: where it can't be felt, it is asked at once.
     func start(_ pitch: Pitch) {
         if pitch.to == .bank && !canFeel(.bank) { propose(pitch, with: nil) } else { feel(pitch) }
+    }
+
+    /// Who it can be with. No seat is the bank.
+    func targets(_ pitch: Pitch) -> [UInt8?] {
+        switch pitch.to {
+        case .bank: return [nil]
+        case .seat(let only): return [only]
+        case .anyone:
+            let seats: [UInt8?] = playing.filter { $0 != side(pitch.by) }
+            // A game of resources where nobody builds has no other way.
+            return resources && villages == nil ? [nil] + seats : seats
+        }
+    }
+
+    /// With an iPhone to bring close: this one's player has none.
+    func isHere(_ seat: UInt8?, _ pitch: Pitch) -> Bool {
+        seat.map { $0 != mySeat && here.contains($0) } ?? (pitch.to == .bank)
     }
 }
 
@@ -312,48 +430,32 @@ struct CloseRows: View {
 
     var body: some View {
         if let proposal = table.proposal {
-            Section { state(proposal) }
+            Section { ProposalRows(proposal: proposal, cancel: cancel, again: again) }
         } else {
             let close = table.canFeel(pitch.to)
-            let felt = close ? targets.filter(isHere) : []
+            let targets = table.targets(pitch)
+            let felt = close ? targets.filter { table.isHere($0, pitch) } : []
             let named = targets.filter { !felt.contains($0) }
             if close {
                 Section {
-                    BringClose(text: pitch.to == .bank ? bank : player)
+                    BringClose(text: pitch.to == .bank ? Self.bank : Self.player)
                     DisclosureGroup("If it doesn't work, choose who") {
                         ForEach(felt, id: \.self) { who($0) }
                     }
                 }
             }
             if !named.isEmpty {
-                Section(close && !named.contains(table.mySeat) ? without : choose) {
+                Section(close && !named.contains(table.mySeat) ? Self.without : Self.choose) {
                     ForEach(named, id: \.self) { who($0) }
                 }
             }
         }
     }
 
-    private let bank: LocalizedStringKey = "Bring your iPhone close to the bank's: the one that keeps the game."
-    private let player: LocalizedStringKey = "Bring your iPhone close to the other player's."
-    private let without: LocalizedStringKey = "Without an iPhone"
-    private let choose: LocalizedStringKey = "Choose who"
-
-    /// Who it can be with. No seat is the bank.
-    private var targets: [UInt8?] {
-        switch pitch.to {
-        case .bank: return [nil]
-        case .seat(let only): return [only]
-        case .anyone:
-            let seats: [UInt8?] = table.playing.filter { $0 != table.side(pitch.by) }
-            // A game of resources where nobody builds has no other way.
-            return table.resources && table.villages == nil ? [nil] + seats : seats
-        }
-    }
-
-    /// With an iPhone to bring close: this one's player has none.
-    private func isHere(_ seat: UInt8?) -> Bool {
-        seat.map { $0 != table.mySeat && table.here.contains($0) } ?? (pitch.to == .bank)
-    }
+    static let bank: LocalizedStringKey = "Bring your iPhone close to the bank's: the one that keeps the game."
+    static let player: LocalizedStringKey = "Bring your iPhone close to the other player's."
+    static let without: LocalizedStringKey = "Without an iPhone"
+    static let choose: LocalizedStringKey = "Choose who"
 
     private func who(_ seat: UInt8?) -> some View {
         Button {
@@ -367,15 +469,31 @@ struct CloseRows: View {
         }
     }
 
-    @ViewBuilder
-    private func state(_ proposal: Tabletop.Proposal) -> some View {
+    private func cancel() {
+        if pitch.to == .bank && !table.canFeel(.bank) { nav.sheet = nil } else { again() }
+    }
+
+    private func again() {
+        table.withdraw()
+        table.start(pitch)
+    }
+}
+
+/// How a proposal goes: a line, and a button if there is something to do.
+struct ProposalRows: View {
+    @Environment(Tabletop.self) private var table
+    let proposal: Tabletop.Proposal
+    let cancel: () -> Void
+    let again: () -> Void
+
+    var body: some View {
         switch proposal.outcome {
         case nil:
             HStack(spacing: 12) {
                 ProgressView()
                 Text("Waiting for \(table.name(proposal.with))…")
             }
-            Button("Cancel", role: .cancel) { if pitch.to == .bank && !table.canFeel(.bank) { nav.sheet = nil } else { again() } }
+            Button("Cancel", role: .cancel, action: cancel)
         case .done?:
             Label {
                 Text("Done").font(.headline)
@@ -397,12 +515,7 @@ struct CloseRows: View {
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
-        Button("Try again") { again() }
-    }
-
-    private func again() {
-        table.withdraw()
-        table.start(pitch)
+        Button("Try again", action: again)
     }
 }
 
@@ -473,6 +586,8 @@ struct QuestionAlert: ViewModifier {
         switch q.job {
         case .work(let place, let work)?:
             lines.append("\(String(localized: work.words)): \(Site.name(place, table.placeNames))")
+        case .houses(let place, let houses)?:
+            lines.append("\(String(localized: "Build")): \(Site.text(Job.places(place, houses), table.placeNames))")
         case .build(let step)?: lines.append(String(localized: step.title))
         case .steal?, nil: break
         }
@@ -524,7 +639,8 @@ struct JoinView: View {
                                 LabeledContent {
                                     if table.joining == game.game { Image(systemName: "checkmark") }
                                 } label: {
-                                    Text(verbatim: game.name)
+                                    Text((game.resources ? GameKind.resources : .money).title)
+                                    Text(Date(timeIntervalSince1970: TimeInterval(game.game)), format: .dateTime.hour().minute())
                                 }
                             }
                         }

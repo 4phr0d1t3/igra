@@ -11,7 +11,7 @@ struct HistoryView: View {
                 NavigationLink(value: Page.past(game.index)) {
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: game.name).font(.headline)
+                            Text(game.kind.title).font(.headline)
                             Text(verbatim: game.players.joined(separator: ", "))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -102,7 +102,7 @@ struct PastGamePage: View {
                     Button("Delete game", systemImage: "trash", role: .destructive) { deleting = true }
                 }
             }
-            .navigationTitle(Text(verbatim: game.name))
+            .navigationTitle(Text(game.kind.title))
             .confirmationDialog("Delete this game?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Delete game", role: .destructive) {
                     nav.back()
@@ -143,10 +143,10 @@ struct PlayRow: View {
                 Spacer()
                 Text("One card").fontWeight(.semibold)
             }
-        case .work(let seat, let place, let work, let amount):
+        case .work(let seat, let places, let work, let amount):
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "\(game.name(seat)): \(Site.name(place, store.placeNames))")
+                    Text(verbatim: "\(game.name(seat)): \(Site.text(Array(places), store.placeNames))")
                     Text(work.past).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()

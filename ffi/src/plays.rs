@@ -86,11 +86,21 @@ impl Shelf {
                     card,
                     mark: mark.into(),
                 },
-                // A building sold because of a bankruptcy.
-                Action::Work { .. } if play.joined => continue,
+                // One more of those built at once, or a building sold because
+                // of a bankruptcy.
+                Action::Work { place, .. } if play.joined => {
+                    if let Some(PlayInfo {
+                        detail: PlayDetail::Work { places, .. },
+                        ..
+                    }) = plays.last_mut()
+                    {
+                        places.push(place);
+                    }
+                    continue;
+                }
                 Action::Work { place, work } => PlayDetail::Work {
                     seat: 0,
-                    place,
+                    places: vec![place],
                     work: work.into(),
                     amount: 0,
                 },

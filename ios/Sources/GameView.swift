@@ -12,7 +12,7 @@ struct GameView: View {
             Group {
                 if let game = store.current {
                     TableView(game: game)
-                        .navigationTitle(Text(verbatim: game.name))
+                        .navigationTitle(Text(game.kind.title))
                         .toolbar { tools(game) }
                         .confirmationDialog("Finish this game?", isPresented: $nav.finishing, titleVisibility: .visible) {
                             ForEach(game.seats, id: \.self) { seat in
@@ -25,15 +25,7 @@ struct GameView: View {
                 } else if let game = table.joined {
                     GuestView(game: game)
                 } else {
-                    ContentUnavailableView {
-                        Label("No game going on", systemImage: "dice")
-                    } description: {
-                        Text("Igra keeps the money, the resources or the notes of your board game.")
-                    } actions: {
-                        Button("New game") { nav.sheet = .newGame }
-                            .buttonStyle(.borderedProminent)
-                        Button("Join a game") { nav.sheet = .join }
-                    }
+                    GamePicker()
                     .navigationTitle("Game")
                 }
             }
@@ -53,6 +45,52 @@ struct GameView: View {
                     .disabled(store.plays(game.index).isEmpty)
             }
         }
+    }
+}
+
+/// The games there are, to start one, or to join another iPhone's.
+struct GamePicker: View {
+    @Environment(Nav.self) private var nav
+
+    var body: some View {
+        List {
+            Section("New game") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+                    ForEach(GameKind.all, id: \.self) { kind in
+                        Button { nav.sheet = .newGame(kind) } label: { tile(kind) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+            }
+            Section {
+                Button("Join a game", systemImage: "iphone.radiowaves.left.and.right") { nav.sheet = .join }
+            }
+        }
+    }
+
+    private func tile(_ kind: GameKind) -> some View {
+        HStack(spacing: 16) {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(kind.color)
+                .frame(width: 64, height: 64)
+                .overlay { kind.icon.resizable().scaledToFit().frame(width: 36, height: 36).foregroundStyle(.white) }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.title).font(.title3.weight(.semibold))
+                Text(kind.about)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3, reservesSpace: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+        .contentShape(RoundedRectangle(cornerRadius: 22))
     }
 }
 
@@ -128,6 +166,10 @@ struct TableView: View {
             if !draft.isEmpty { SuggestionBar(game: game, draft: $draft) }
         }
         .animation(.default, value: draft.isEmpty)
+        // Whose turn it should be, until the user says otherwise.
+        .onChange(of: draft.isEmpty) { _, empty in
+            if !empty { draft.asker = store.nextAsker(game) }
+        }
     }
 }
 
@@ -171,7 +213,7 @@ struct GuestView: View {
             if game.estate != nil && table.connected { AllPlaces() }
             if !game.resources && table.connected { Section { BankruptButton() } }
         }
-        .navigationTitle(Text(verbatim: game.name))
+        .navigationTitle(Text((game.resources ? GameKind.resources : .money).title))
         .toolbar {
             if !nav.rail && !game.over {
                 ToolbarItem(placement: .topBarLeading) {

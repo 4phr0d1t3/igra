@@ -20,6 +20,15 @@ extension GameKind {
         }
     }
 
+    /// The one it has in the app's icon.
+    var color: Color {
+        switch self {
+        case .money: .green
+        case .resources: .orange
+        case .detective: .red
+        }
+    }
+
     /// As in the app's icon. The fingerprint is its own drawing: Apple keeps
     /// the symbol of one for Touch ID.
     var icon: Image {

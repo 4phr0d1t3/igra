@@ -55,7 +55,6 @@ impl Shelf {
             .map(|(index, g)| GameInfo {
                 index,
                 kind: g.kind.into(),
-                name: s.texts.get(g.name).to_owned(),
                 players: s.names(index),
                 started: g.started,
                 finished: g.finished,
@@ -81,9 +80,8 @@ impl Shelf {
         if count < fewest || count > most_players(kind) {
             return Err(ShelfError::Players);
         }
-        let name = game.name.trim();
         let players: Vec<&str> = game.players.iter().map(|p| p.trim()).collect();
-        if name.is_empty() || players.iter().any(|p| p.is_empty()) {
+        if players.iter().any(|p| p.is_empty()) {
             return Err(ShelfError::EmptyName);
         }
         let (hand, extra) = if kind == Kind::Detective {
@@ -93,12 +91,11 @@ impl Shelf {
             (0, 0)
         };
 
-        let texts: Vec<&str> = std::iter::once(name).chain(players).collect();
-        let ids = s.texts.add_all(&texts)?;
+        let ids = s.texts.add_all(&players)?;
         // The game goes last: until then nothing points to the rest.
         let index = s.games.next_index();
         let seats = (0u8..)
-            .zip(&ids[1..])
+            .zip(&ids)
             .map(|(seat, &name)| Player {
                 game: index,
                 seat,
@@ -111,7 +108,7 @@ impl Shelf {
         s.players.add_all(seats)?;
         s.games.add(Game {
             kind,
-            name: ids[0],
+            name: NO_TEXT,
             hand,
             extra,
             started: now,

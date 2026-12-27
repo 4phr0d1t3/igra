@@ -267,22 +267,16 @@ struct SuggestionBar: View {
     private var cards: [UInt8] { draft.cards.compactMap { $0 } }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                names
+                buttons
+            }
             if nav.wide {
-                // In one line: an iPhone lying down has little height.
-                HStack(spacing: 12) {
-                    names
-                    fields.layoutPriority(1)
-                    buttons
-                }
+                // Side by side: an iPhone lying down has little height.
+                HStack(alignment: .top, spacing: 16) { fields }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 12) {
-                        names
-                        buttons
-                    }
-                    fields
-                }
+                fields
             }
         }
         .padding(.horizontal, 16)
@@ -309,45 +303,41 @@ struct SuggestionBar: View {
         }
     }
 
+    @ViewBuilder
     private var fields: some View {
-        HStack(alignment: .top, spacing: 8) {
-            field("Who asks") {
-                Picker("Who asks", selection: $draft.asker) {
-                    ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag($0) }
-                }
+        field("Who asks") {
+            Picker("Who asks", selection: $draft.asker) {
+                ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag($0) }
             }
-            field("Who showed a card") {
-                Picker("Who showed a card", selection: $draft.shower) {
-                    if draft.shower == .unsaid { Text("Choose").tag(SuggestionDraft.Shower.unsaid) }
-                    ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) {
-                        Text(verbatim: game.name($0)).tag(SuggestionDraft.Shower.seat($0))
-                    }
-                    Text("Nobody").tag(SuggestionDraft.Shower.nobody)
+        }
+        field("Who showed a card") {
+            // None is picked until it is said.
+            Picker("Who showed a card", selection: $draft.shower) {
+                ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) {
+                    Text(verbatim: game.name($0)).tag(SuggestionDraft.Shower.seat($0))
                 }
+                Text("Nobody").tag(SuggestionDraft.Shower.nobody)
             }
-            if draft.seen {
-                field("Card shown") {
-                    Picker("Card shown", selection: $draft.shown) {
-                        Text("Not chosen").tag(UInt8?.none)
-                        ForEach(cards, id: \.self) { Text(verbatim: Card.name($0)).tag(UInt8?.some($0)) }
-                    }
+        }
+        if draft.seen {
+            field("Card shown") {
+                Picker("Card shown", selection: $draft.shown) {
+                    ForEach(cards, id: \.self) { Text(verbatim: Card.name($0)).tag(UInt8?.some($0)) }
                 }
             }
         }
     }
 
     private func field(_ title: LocalizedStringKey, @ViewBuilder picker: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             picker()
-                .pickerStyle(.menu)
+                .pickerStyle(.segmented)
                 .labelsHidden()
-                .lineLimit(1)
-                .frame(minHeight: 44)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

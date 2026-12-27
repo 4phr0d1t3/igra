@@ -25,6 +25,8 @@ struct Offer: Codable, Hashable {
 enum Job: Codable, Hashable {
     /// What an owner does with a place, and the bank pays or charges.
     case work(place: UInt8, work: WorkKind)
+    /// Several buildings on the color of a place: how many on each one.
+    case houses(place: UInt8, houses: Data)
     /// Buying what is built with resources.
     case build(StepKind)
     /// One card, by chance, because of the robber. Nobody is asked.
@@ -87,6 +89,7 @@ struct Auction: Codable, Equatable {
 /// What a player does with what is theirs, without asking anybody.
 enum Act: Codable {
     case work(place: UInt8, work: WorkKind)
+    case houses(place: UInt8, houses: Data)
     /// Only what costs nothing: the rest is a `Job`.
     case step(StepKind)
     /// Moves the robber, with a 7 or with a knight.
@@ -113,7 +116,6 @@ struct Robber: Codable, Equatable {
 struct SharedGame: Codable, Equatable {
     /// When it started: enough to know it again.
     var id: Int64
-    var name: String
     var resources: Bool
     var players: [String]
     /// By seat and then by resource. Resources are secret: only this
@@ -176,8 +178,11 @@ enum Message: Codable {
 /// iPhone finds its game and its seat again on its own.
 @Observable
 final class Tabletop: NSObject {
-    /// Meters. Before touching: iOS uses the touch itself for NameDrop.
-    private static let close: Float = 0.15
+    /// Meters: almost touching, so that sitting side by side is not enough.
+    private static let close: Float = 0.08
+    /// How many measures in a row have to be that close: one alone can be
+    /// wrong, or an iPhone passing by.
+    private static let steady = 3
 
     /// What this iPhone proposed, and how it ended.
     struct Proposal {
@@ -208,6 +213,8 @@ final class Tabletop: NSObject {
         /// That one waits to be brought close to this one.
         var asked = false
         var peer: NIDiscoveryToken?
+        /// Measures in a row that were close enough.
+        var streak = 0
 
         init(asking: Bool) { self.asking = asking }
     }
@@ -408,7 +415,7 @@ final class Tabletop: NSObject {
         seats = old?.game == game.started ? old?.seats ?? [:] : [:]
         saveHosted()
         beacon = Beacon(
-            game: game.started, name: game.name,
+            game: game.started, resources: game.kind == .resources,
             denied: { [weak self] in self?.denied = $0 },
             arrived: { [weak self] in self?.arrived($0) })
     }
@@ -492,7 +499,7 @@ final class Tabletop: NSObject {
         let has = store.board(game.index).has
         let secret = game.kind == .resources
         return SharedGame(
-            id: game.started, name: game.name, resources: secret, players: game.players,
+            id: game.started, resources: secret, players: game.players,
             has: secret ? has.indices.map { seat.map(Int.init) == $0 ? has[$0] : [] } : has,
             cards: secret ? has.map { $0.reduce(0, +) } : [], estate: store.estate(game.index),
             placeNames: game.board ? store.placeNames : [], auction: bidding,
@@ -718,6 +725,9 @@ final class Tabletop: NSObject {
         case .work(let place, let work)?:
             guard let by = q.by, q.with == nil else { return .notAllowed }
             return perform(.work(place: place, work: work), by)
+        case .houses(let place, let houses)?:
+            guard let by = q.by, q.with == nil else { return .notAllowed }
+            return perform(.houses(place: place, houses: houses), by)
         case .build(let step)?:
             guard let by = q.by, q.with == nil else { return .notAllowed }
             return store.step(step, by: by, in: game.index)
@@ -1031,6 +1041,10 @@ final class Tabletop: NSObject {
             let deeds = estate?.deeds ?? []
             guard deeds.indices.contains(Int(place)), deeds[Int(place)].owner == seat else { return .notAllowed }
             return store.work(work, on: place, in: game.index)
+        case .houses(let place, let houses):
+            let deeds = estate?.deeds ?? []
+            guard deeds.indices.contains(Int(place)), deeds[Int(place)].owner == seat else { return .notAllowed }
+            return store.build(houses, on: place, in: game.index)
         case .step(let step):
             return StepKind.paid.contains(step) ? .notAllowed : store.step(step, by: seat, in: game.index)
         case .robber(let knight):
@@ -1115,6 +1129,13 @@ final class Tabletop: NSObject {
     /// Proposes it to the first iPhone brought close.
     func feel(_ pitch: Pitch) {
         guard ready != pitch else { return }
+        if let ready, ready.to == pitch.to, ready.by == pitch.by, proposal == nil {
+            // Another amount: it goes on measuring, from the start.
+            self.ready = pitch
+            latest = pitch
+            for feeler in feelers.values { feeler.streak = 0 }
+            return
+        }
         withdraw()
         ready = pitch
         latest = pitch
@@ -1194,8 +1215,11 @@ final class Tabletop: NSObject {
     }
 
     private func measured(_ session: NISession, _ distance: Float) {
-        guard distance < Self.close else { return }
-        if let link = links.first(where: { $0.feeler?.session === session }), let phone = link.outside {
+        let outside = links.first { $0.feeler?.session === session }
+        guard let feeler = outside?.feeler ?? feelers.values.first(where: { $0.session === session }) else { return }
+        feeler.streak = distance < Self.close ? feeler.streak + 1 : 0
+        guard feeler.streak >= Self.steady else { return }
+        if let link = outside, let phone = link.outside {
             letIn(link, phone)
             return
         }

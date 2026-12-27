@@ -16,7 +16,7 @@ enum Tab: Hashable, CaseIterable {
 
     var icon: String {
         switch self {
-        case .game: "dice"
+        case .game: "die.face.3"
         case .history: "clock"
         case .settings: "gearshape"
         }
@@ -35,7 +35,7 @@ enum Page: Hashable {
 
 /// What opens as a sheet.
 enum Sheet: Identifiable, Hashable {
-    case newGame
+    case newGame(GameKind)
     /// Moves money or resources, from that player if one was touched.
     case transfer(UInt32, UInt8?)
     case note(UInt32)
@@ -44,12 +44,14 @@ enum Sheet: Identifiable, Hashable {
     /// A place of the board, and its cards to get out of jail.
     case place(UInt8)
     case jail
+    /// Charges or pays the rent of a place.
+    case rent(UInt8)
     /// What the bank has for sale.
     case buy
     /// Something ready to propose, as an auction's end.
     case pitch(Pitch)
     /// What is done with resources.
-    case give, build, swap, robber
+    case give, points, swap, robber
     case discard(UInt8)
     case bankrupt
     /// Comes in the game of another iPhone.
@@ -320,8 +322,6 @@ struct Rail: View {
                 RoundMenu(systemImage: "ellipsis", label: "More") { GameMenu(game: game) }
             } else if let game = table.joined {
                 if !game.over { RoundMenu(systemImage: "ellipsis", label: "More") { GuestMenu() } }
-            } else {
-                RoundButton(systemImage: "plus", label: "New game") { nav.sheet = .newGame }
             }
         }
     }
@@ -553,16 +553,17 @@ struct SheetView: View {
     var body: some View {
         NavigationStack {
             switch sheet {
-            case .newGame: NewGameForm()
+            case .newGame(let kind): NewGameForm(kind: kind)
             case .transfer(let game, let from): TransferForm(index: game, from: from)
             case .note(let game): NoteForm(index: game)
             case .deal(let deal): DealForm(deal: deal)
             case .place(let place): PlaceView(place: place)
             case .jail: JailView()
+            case .rent(let place): RentView(place: place).closeButton { nav.sheet = nil }
             case .buy: BuyView()
             case .pitch(let pitch): WhoPage(pitch: pitch).closeButton { nav.sheet = nil }
             case .give: GiveView()
-            case .build: BuildView()
+            case .points: PointsView()
             case .swap: SwapView()
             case .robber: RobberView()
             case .discard(let seat): DiscardView(seat: seat)

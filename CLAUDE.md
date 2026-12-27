@@ -24,7 +24,9 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 - Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. Compilan en Xcode 27 y la 1.0.0 (build 1) se subió a TestFlight el 27 de diciembre de 2026.
 - Build 2 (desplegado el 27 de diciembre de 2026), a petición del usuario: cobrar, pagar e intercambiar acercando iPhones; tablero clásico con compra, renta, casas, hipotecas, subastas, tarjeta de la cárcel y bancarrota; construir, puntos, ladrón y cambio con el banco en Recursos; ganador de cada partida; emojis de Apple en los recursos, íconos de tipo de juego nuevos, hoja de detective con casillas de 44 puntos que se marcan al tocarlas y la sugerencia escrita en la misma hoja, jugadores en tarjetas (dos columnas donde caben) y el menú "Más" en la columna del Duo. La conexión y los tratos se probaron en Linux, con el Swift oficial y módulos falsos de Apple; compila en Xcode 27 y se subió a TestFlight; **falta probar con 2 iPhones**.
 - Build 3 (desplegado el 27 de diciembre de 2026): en Dinero mandan las propiedades, no las cantidades, y toda transacción se hace acercando los iPhones, también con el banco. Compila en Xcode 27 y se subió a TestFlight; falta probarlo con 2 iPhones.
-- Build 4 (desplegado el 27 de diciembre de 2026): se quitó la pantalla "Conectar iPhones", que el usuario no pidió; los demás entran acercando su iPhone. Y en Recursos: comprar, cambiar con el banco y robar son acercando los iPhones, y las cartas de los demás son secretas. En Detective: conteo de cartas conocidas y el ojo. Probado en Linux; falta confirmar que compiló en Xcode y se subió, y probarlo con 2 iPhones.
+- Build 4 (desplegado el 27 de diciembre de 2026): se quitó la pantalla "Conectar iPhones", que el usuario no pidió; los demás entran acercando su iPhone. Y en Recursos: comprar, cambiar con el banco y robar son acercando los iPhones, y las cartas de los demás son secretas. En Detective: conteo de cartas conocidas y el ojo. Compila en Xcode 27 y se subió a TestFlight; falta probarlo con 2 iPhones.
+- Build 5 (desplegado el 27 de diciembre de 2026), a petición del usuario: tocar una propiedad abre su tarjeta, sin cobrar; "Cobrar renta" es un botón, en la tarjeta pequeña y dentro; nombres originales de las propiedades; varias casas en un solo pago; la tarjeta de la cárcel, entre las propiedades; partidas sin nombre; y los iPhones se acercan a 8 cm. Y para tocar menos: los juegos en recuadros al abrir, sin "Siguiente", dar cartas tocando el recurso, comprar en Recursos desde la partida, la sugerencia de Detective con segmentos, casillas redondas en vez de switches y el dado con 3. Probado en Linux; falta confirmar que compiló en Xcode y se subió, y probarlo con 2 iPhones.
+- El build 4 está en la revisión beta de Apple, para el grupo externo.
 - El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` (de cristal, todas del mismo blanco puro) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
 - Ya están el Bundle ID, el perfil "Igra App Store", la app en App Store Connect y los 4 secretos del repo (los mismos de Surca, con el perfil de Igra; dónde están los originales lo dice el `CLAUDE.md` de Tally). Faltan las 4 propinas.
 - Las traducciones nuevas no las ha revisado un nativo.
@@ -38,7 +40,10 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 ## Decisiones
 
 - **Menú**: partida actual, historial y ajustes, que pidió el usuario.
-- **Sin marcas**: Monopoly, Clue y Catan son marcas registradas. En la app y en la tienda se dice Dinero, Recursos y Detective; los sospechosos se llaman por el color de su ficha.
+- **Sin marcas**: Monopoly, Clue y Catan son marcas registradas. En la app y en la tienda se dice Dinero, Recursos y Detective; los sospechosos se llaman por el color de su ficha. **Excepción**: el usuario pidió los nombres originales de las propiedades (edición clásica de Estados Unidos), sabiendo que Apple o Hasbro pueden objetarlos. Antes de publicar en la App Store, preguntarle si se quedan. No ponerlos en capturas ni textos de la tienda.
+- **Las partidas no tienen nombre**: se ve su tipo, y en Historial también jugadores y fecha.
+- **Menos toques**, lo pidió el usuario: sin partida, la pantalla muestra los tres juegos en recuadros (`GamePicker`). Al proponer algo no hay "Siguiente": `proposes(_:ready:)` pone abajo una barra (`DealBar`) que ya espera el otro iPhone.
+- **Casillas redondas** (`.toggleStyle(.check)`) para elegir entre varias cosas; el switch del sistema solo en Ajustes.
 - **Una partida a la vez**. Una terminada se puede continuar si no hay otra.
 - **Una partida es solo sus jugadas**, en orden: saldos y hoja se calculan de ellas. Así se puede deshacer y ver una partida jugada por jugada.
 - **El banco nunca se acaba**; un jugador no puede dar lo que no tiene.
@@ -49,7 +54,7 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 
 - Lo pidió el usuario: primero se marca cuánto, luego se acercan los iPhones y el otro acepta. Quería el NFC de pago; Apple no lo permite para un juego, así que eligió Bluetooth más distancia.
 - `Wire.swift` (Network framework, `_igra._tcp`, también en `Info.plist`) conecta los iPhones directo por Wi-Fi, sin red ni internet y cifrado con CryptoKit. No se usa Multipeer Connectivity: Xcode 27 la declara obsoleta. El usuario no quiere Bluetooth ni tarjetas NFC: el gesto es el de compartir un contacto.
-- `Tabletop.swift`: la partida entre iPhones. Nearby Interaction (UWB) dice cuál se acercó, a menos de 15 cm. Sin UWB (los SE, el 16e) se toca el nombre.
+- `Tabletop.swift`: la partida entre iPhones. Nearby Interaction (UWB) dice cuál se acercó: 3 medidas seguidas a menos de 8 cm (`close` y `steady`), para que estar sentados lado a lado no cuente; lo pidió el usuario. Con menos distancia la medida ya no es de fiar. Sin UWB (los SE, el 16e) se toca el nombre.
 - Todos hablan solo con el iPhone que lleva la partida; solo él cambia algo, con `Shelf.transfer`. Contesta el otro jugador; por el banco y por quien no tiene iPhone, contesta el que lleva la partida.
 - Si uno cobra y el otro paga lo mismo a la vez, se hace una sola vez, sin preguntar. Si no es lo mismo, solo queda el primero.
 - Toda partida de Dinero o Recursos se puede compartir desde que se crea, sin abrir nada (por eso iOS pide ahí el permiso de red local). El otro toca "Unirse a una partida", **acerca su iPhone** al que lleva la partida y elige su nombre: acercarlo es el permiso. Si no se puede medir la distancia, pide entrar y el que lleva la partida acepta. Los que ya entraron vuelven solos a su lugar; "Desconectar a todos" está en "Más". iOS corta la conexión cuando la app sale de la pantalla.
@@ -59,14 +64,15 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 
 - **Toda transacción es acercando los iPhones**; lo pidió el usuario. Con el banco, al iPhone que lleva la partida (`Pitch.to == .bank`), y ahí se acepta: comprar, construir, vender casas, hipotecar (`Job`), la carta de la cárcel y otras cantidades. Los nombres se tocan solo por quien no tiene iPhone, o en "Si no funciona, elige con quién".
 - El iPhone que lleva la partida es el banco: lo suyo con el banco se hace ahí mismo, sin acercar nada.
-- `CloseRows` y `Dealing` son la espera de acercar, en cualquier página; `Tabletop.withdraw(_:)` evita que una página que se va cancele la siguiente.
+- `CloseRows` (o `DealBar`, en una barra) y `Dealing` son la espera de acercar, en cualquier página; `Tabletop.withdraw(_:)` evita que una página que se va cancele la siguiente.
 
 ## Tablero clásico
 
-- La partida abre con tus propiedades en tarjetas. Tocar una ya espera el iPhone de quien cayó, con la renta calculada; tocar la de otro la paga. Escribir una cantidad es solo "Otra cantidad".
-- Toda partida nueva de Dinero lo lleva: 28 propiedades con precios y rentas de la edición clásica (`estate.rs`). Sin nombres de calles (marca registrada): color y número, y quien lleva la partida les puede cambiar el nombre para siempre.
+- La partida abre con tus propiedades en tarjetas. Tocar una abre su información, como la tarjeta del juego (`DeedCard`), con sus acciones. "Cobrar renta" (en la de otro, "Pagar renta") abre `RentView`, que ya espera el otro iPhone con la renta calculada. Escribir una cantidad es solo "Otra cantidad".
+- Toda partida nueva de Dinero lo lleva: 28 propiedades con precios y rentas de la edición clásica (`estate.rs`) y sus nombres originales, sin traducir (`Site.titles`). Quien lleva la partida les puede cambiar el nombre para siempre.
 - En una partida con tablero, el `resource` de un movimiento es: 0 dinero, 1 a 28 propiedades, 29 tarjeta de la cárcel. Así un trato mezcla todo y se deshace junto.
 - Las partidas del build 1 no tienen tablero (`board` en 0): solo mueven dinero.
+- Construir es por color (`HousesView`, `Shelf.build`, `Job.houses`): cuántas en cada propiedad, un solo pago y una sola jugada. Al subir una, las demás la siguen para quedar parejas. La app no lleva la cuenta de las 32 casas y 12 hoteles.
 - Se construye parejo; una propiedad cuyo color tiene casas no se hipoteca ni cambia de dueño. El 10% al levantar la hipoteca se redondea hacia arriba.
 - Subasta: la abre y la cierra quien lleva la partida, sin reloj; oferta también por quien no tiene iPhone. Quien gana paga acercando su iPhone. No se guarda: si se cierra la app, se abre otra vez.
 
@@ -75,7 +81,7 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 - Toda partida nueva lleva lo construido (`village.rs`): cada quien empieza con 2 poblados y 2 caminos. Costos, piezas y puntos son los del juego clásico; a los 10 puntos la app avisa quién ganó.
 - **La app no reemplaza el juego**; lo pidió el usuario. El tablero, los dados y las piezas son los físicos: la app solo lleva las cartas de recursos, los cambios y las compras. Se quitaron, sin desplegar, los dados y los terrenos de cada poblado: no volver a proponerlos.
 - **Dar**: lo que salió en los dados lo da el banco, desde el iPhone que lleva la partida, acercándolo al del jugador, que lo recibe sin aceptar; lo pidió el usuario. Los demás no tienen cómo tomar recursos. Vale para todo lo que el banco da sin pedir nada (`Tabletop.weigh`).
-- **Con el banco, acercando los iPhones**: comprar (`Job.build`) y cambiar (4, 3 o 2 por 1).
+- **Con el banco, acercando los iPhones**: comprar (`Job.build`), con un toque desde la partida, y cambiar (4, 3 o 2 por 1). Lo que da puntos sin comprarse y usar una carta están en "Cartas y puntos" (`PointsView`).
 - **Ladrón**: se devuelven cartas y se roba acercando el iPhone al de la víctima (`Job.steal`): una carta al azar, sin preguntar; el historial no dice cuál.
 - **Cartas secretas**: a cada iPhone se le mandan solo sus recursos y cuántas cartas tienen los demás (`SharedGame.cards`). El que lleva la partida ve los de quien no tiene iPhone.
 - El camino más largo, el ejército y las cartas de punto se marcan a mano.
@@ -85,7 +91,8 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 
 - Método de números: cada jugador tiene los suyos (1, 2, 3...) en su columna, uno por cada carta que mostró sin que la vieras. Reglas de `cards.rs`: dos tachadas dan la tercera; cartas repartidas por mano; y si sus números sin cartas en común ya llenan lo que le falta, lo demás se tacha.
 - Tocar una casilla: ✓, ✕, vacía. Lo que la app dedujo no se toca; se corrige con Deshacer. Tocar varias veces seguidas la misma casilla es una sola jugada.
-- Sugerencia: se tocan los nombres de las tres cartas y abajo sale una barra con quién pregunta, quién mostró y cuál. No se guarda hasta decir quién mostró: "Nadie" también se elige.
+- Al crear la partida solo se pueden marcar tantas cartas como tocan por jugador (18 entre los jugadores; con 4 o 5, hasta una más).
+- Sugerencia: se tocan los nombres de las tres cartas y abajo sale una barra con quién pregunta (ya elegido, el siguiente en turno: `Store.nextAsker`), quién mostró y cuál. No se guarda hasta decir quién mostró: "Nadie" también se elige.
 - Bajo el nombre de cada jugador, cuántas de sus cartas se conocen ("2/6"; "2/4–5" si no se sabe quién tiene una más). En tus cartas, un ojo en la columna de a quién ya se la enseñaste. Los pidió el usuario, del juego oficial, que trae también dudas (? y !): no se agregaron.
 - Con 4 o 5 jugadores se pregunta quién tiene una carta más (`extra` en `games.igr`); se puede dejar sin contestar.
 

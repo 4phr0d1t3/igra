@@ -9,7 +9,7 @@ enum Radio {
     /// Also in Info.plist (NSBonjourServices).
     static let service = "_igra._tcp"
     /// Goes up when the messages change: other versions are not listed.
-    static let version = "3"
+    static let version = "4"
 
     static var parameters: NWParameters {
         let tcp = NWProtocolTCP.Options()
@@ -37,18 +37,19 @@ struct Found: Identifiable {
     let id: NWEndpoint
     /// When it started: enough to know it again.
     let game: Int64
-    let name: String
+    /// Of resources, or else of money.
+    let resources: Bool
 }
 
 /// Lets other iPhones find a game and open a wire to this one.
 final class Beacon {
     private var listener: NWListener?
 
-    init(game: Int64, name: String, denied: @escaping (Bool) -> Void, arrived: @escaping (Wire) -> Void) {
+    init(game: Int64, resources: Bool, denied: @escaping (Bool) -> Void, arrived: @escaping (Wire) -> Void) {
         listener = try? NWListener(using: Radio.parameters)
         listener?.service = NWListener.Service(
             name: UUID().uuidString, type: Radio.service,
-            txtRecord: NWTXTRecord(["v": Radio.version, "game": String(game), "name": Self.short(name)]))
+            txtRecord: NWTXTRecord(["v": Radio.version, "game": String(game), "kind": resources ? "resources" : "money"]))
         listener?.newConnectionHandler = { arrived(Wire($0)) }
         listener?.stateUpdateHandler = { state in
             switch state {
@@ -66,13 +67,6 @@ final class Beacon {
         listener?.cancel()
         listener = nil
     }
-
-    /// The name travels in a small record: 200 bytes at most.
-    private static func short(_ name: String) -> String {
-        var name = name
-        while name.utf8.count > 200 { name.removeLast() }
-        return name
-    }
 }
 
 /// Finds the games nearby.
@@ -81,7 +75,7 @@ final class Scout {
 
     init(denied: @escaping (Bool) -> Void, found: @escaping ([Found]) -> Void) {
         browser.browseResultsChangedHandler = { results, _ in
-            found(results.compactMap(Self.read).sorted { $0.name < $1.name })
+            found(results.compactMap(Self.read).sorted { $0.game < $1.game })
         }
         browser.stateUpdateHandler = { state in
             switch state {
@@ -103,7 +97,7 @@ final class Scout {
         guard case .bonjour(let record) = result.metadata, record["v"] == Radio.version,
               let game = record["game"].flatMap({ Int64($0) })
         else { return nil }
-        return Found(id: result.endpoint, game: game, name: record["name"] ?? "")
+        return Found(id: result.endpoint, game: game, resources: record["kind"] == "resources")
     }
 }
 

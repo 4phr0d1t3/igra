@@ -139,6 +139,40 @@ impl Shelf {
         ])?;
         Ok(())
     }
+
+    /// Builds at once on the color of `place`, with one payment, as one play:
+    /// `houses` says how many more on each of its places, in the board's
+    /// order.
+    ///
+    /// # Errors
+    /// `NotFound`, `Finished`, `NotAllowed`, `NotEnough`, or I/O failures.
+    pub fn build(&self, game: u32, place: u8, houses: Vec<u8>, now: i64) -> Result<()> {
+        let mut s = self.lock();
+        let g = s.going_on(game)?;
+        if !g.has_places() || usize::from(place) >= PLACES {
+            return Err(ShelfError::NotFound);
+        }
+        let mut standing = s.standing(game, g, None)?;
+        let owner = standing.estate.deeds()[usize::from(place)].owner;
+        let built = standing.estate.build(place, &houses)?;
+        let mut payment = Work::Build.payment(place, owner);
+        payment.amount *= u32::try_from(built.len()).unwrap_or(u32::MAX);
+        standing.purses.apply(payment)?;
+        let work = Work::Build;
+        let actions = built.into_iter().map(|place| Action::Work { place, work });
+        let plays = actions
+            .chain([Action::Move(payment)])
+            .enumerate()
+            .map(|(i, action)| Play {
+                time: now,
+                joined: i > 0,
+                action,
+            })
+            .collect();
+        s.plays(game)?.add_all(plays)?;
+        Ok(())
+    }
+
     /// A player is out of a game of money: their buildings go back to the
     /// bank for half, and all they have to whom they owe, as one play.
     ///

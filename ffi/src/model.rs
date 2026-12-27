@@ -42,7 +42,6 @@ impl From<GameKind> for Kind {
 pub struct GameInfo {
     pub index: u32,
     pub kind: GameKind,
-    pub name: String,
     /// In turn order, from the user.
     pub players: Vec<String>,
     /// Unix time.
@@ -60,7 +59,6 @@ pub struct GameInfo {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NewGame {
     pub kind: GameKind,
-    pub name: String,
     /// In turn order, from the user.
     pub players: Vec<String>,
     /// Money each one starts with.
@@ -216,7 +214,8 @@ pub enum PlayDetail {
     /// got for it.
     Work {
         seat: u8,
-        place: u8,
+        /// Several if they were built at once, one for each building.
+        places: Vec<u8>,
         work: WorkKind,
         amount: u32,
     },

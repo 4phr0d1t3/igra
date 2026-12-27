@@ -20,15 +20,24 @@ enum Thing {
     }
 }
 
-/// The groups of places. They go by their color and a number until the user
-/// names them.
+/// The groups of places, and what each place is called until the user changes
+/// it: as on the classic board of the United States.
 enum Site {
     static let stations: UInt8 = 8
     static let utilities: UInt8 = 9
     static let hotel: UInt8 = 5
 
-    private static let groups: [LocalizedStringResource] = [
-        "Brown", "Light blue", "Pink", "Orange", "Red", "Yellow", "Green", "Blue",
+    private static let titles = [
+        "Mediterranean Avenue", "Baltic Avenue",
+        "Oriental Avenue", "Vermont Avenue", "Connecticut Avenue",
+        "St. Charles Place", "States Avenue", "Virginia Avenue",
+        "St. James Place", "Tennessee Avenue", "New York Avenue",
+        "Kentucky Avenue", "Indiana Avenue", "Illinois Avenue",
+        "Atlantic Avenue", "Ventnor Avenue", "Marvin Gardens",
+        "Pacific Avenue", "North Carolina Avenue", "Pennsylvania Avenue",
+        "Park Place", "Boardwalk",
+        "Reading Railroad", "Pennsylvania Railroad", "B. & O. Railroad", "Short Line",
+        "Electric Company", "Water Works",
     ]
     private static let colors: [Color] = [
         .brown, .cyan, Look.pink, .orange, .red, .yellow, .green, .blue,
@@ -38,9 +47,20 @@ enum Site {
 
     static func group(_ place: UInt8) -> UInt8 { UInt8((first.firstIndex { $0 > place } ?? first.count) - 1) }
 
+    /// The places of its same group, in the board's order.
+    static func mates(_ place: UInt8) -> [UInt8] { (0..<28).filter { group($0) == group(place) } }
+
     static func color(_ place: UInt8) -> Color {
         let group = Int(group(place))
         return colors.indices.contains(group) ? colors[group] : Color(uiColor: .systemGray)
+    }
+
+    /// To write over its color.
+    static func ink(_ place: UInt8) -> Color {
+        switch group(place) {
+        case 1, 3, 5, 6: .black
+        default: .white
+        }
     }
 
     /// Only for those without a color.
@@ -59,15 +79,15 @@ enum Site {
     }
 
     /// Without the user's name for it.
-    static func usual(_ place: UInt8) -> String {
-        switch place {
-        case 26: return String(localized: "Electricity")
-        case 27: return String(localized: "Water")
-        default:
-            let group = Int(group(place))
-            let title = groups.indices.contains(group) ? groups[group] : "Station"
-            return "\(String(localized: title)) \(place - first[group] + 1)"
+    static func usual(_ place: UInt8) -> String { titles[Int(place)] }
+
+    /// "Boardwalk × 2, Park Place": one for each building.
+    static func text(_ places: [UInt8], _ names: [String]) -> String {
+        Set(places).sorted().map { place in
+            let count = places.filter { $0 == place }.count
+            return name(place, names) + (count > 1 ? " × \(count.formatted())" : "")
         }
+        .joined(separator: ", ")
     }
 }
 
@@ -210,7 +230,33 @@ extension DeedInfo {
     }
 }
 
-/// A place of this iPhone's player: touched, it charges its rent.
+extension View {
+    /// One of the cards of what this iPhone's player has.
+    fileprivate func tile() -> some View {
+        padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+/// The button of a card.
+private struct TileButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
+/// A place of this iPhone's player: touched, it opens; its button charges the
+/// rent.
 struct PlaceCard: View {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
@@ -218,38 +264,92 @@ struct PlaceCard: View {
     let deed: DeedInfo
 
     var body: some View {
-        Button {
-            nav.sheet = .place(place)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Swatch(place: place)
-                    Spacer(minLength: 8)
-                    Buildings(level: deed.level).font(.caption)
-                }
-                Text(verbatim: Site.name(place, table.placeNames))
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                HStack {
-                    if deed.mortgaged {
-                        Text("Mortgaged").foregroundStyle(.secondary)
-                    } else {
-                        Text("Rent").foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            Button {
+                nav.sheet = .place(place)
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Swatch(place: place)
                         Spacer(minLength: 8)
-                        Text(verbatim: deed.tag(place, price: 0)).font(.headline).monospacedDigit()
+                        Buildings(level: deed.level).font(.caption)
                     }
+                    Text(verbatim: Site.name(place, table.placeNames))
+                        .font(.headline)
+                        .lineLimit(2, reservesSpace: true)
+                        .minimumScaleFactor(0.7)
+                    HStack {
+                        if deed.mortgaged {
+                            Text("Mortgaged").foregroundStyle(.secondary)
+                        } else {
+                            Text("Rent").foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Text(verbatim: deed.tag(place, price: 0)).font(.headline).monospacedDigit()
+                        }
+                    }
+                    .font(.subheadline)
+                    .lineLimit(1)
                 }
-                .font(.subheadline)
-                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            .contentShape(RoundedRectangle(cornerRadius: 20))
+            .buttonStyle(.plain)
+            TileButton(title: "Charge rent") { nav.sheet = .rent(place) }
+                .disabled(deed.rent == 0)
         }
-        .buttonStyle(.plain)
+        .tile()
     }
+}
+
+/// The cards to get out of jail of this iPhone's player, among their places.
+struct JailCard: View {
+    @Environment(Nav.self) private var nav
+    let count: Int
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Button {
+                nav.sheet = .jail
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    JailSwatch()
+                    Text("Get out of jail card")
+                        .font(.headline)
+                        .lineLimit(2, reservesSpace: true)
+                        .minimumScaleFactor(0.7)
+                    HStack {
+                        Text("Cards").foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(count, format: .number).font(.headline).monospacedDigit()
+                    }
+                    .font(.subheadline)
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            TileButton(title: "Use it") { nav.sheet = .pitch(.useJail) }
+        }
+        .tile()
+    }
+}
+
+/// As a place's, for the cards to get out of jail.
+struct JailSwatch: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(.orange)
+            .frame(width: 28, height: 28)
+            .overlay { Image(systemName: "key.fill").font(.footnote).foregroundStyle(.white) }
+            .accessibilityHidden(true)
+    }
+}
+
+extension Pitch {
+    private static let jail = [Offer.Amount(resource: Thing.jail, amount: 1)]
+    static var useJail: Pitch { Pitch(offer: Offer(gives: jail), to: .bank) }
+    static var takeJail: Pitch { Pitch(offer: Offer(gets: jail), to: .bank) }
 }
 
 /// What this iPhone's player has on the board, first in the game's page.
@@ -259,22 +359,24 @@ struct MyPlaces: View {
 
     var body: some View {
         let mine = estate.places(of: table.mySeat)
+        let cards = estate.cards(of: table.mySeat)
         Section {
             if mine.isEmpty {
                 Text("None yet. Buy the one you land on.").foregroundStyle(.secondary)
-            } else {
+            }
+            if !mine.isEmpty || cards > 0 {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                     ForEach(mine, id: \.self) { PlaceCard(place: $0, deed: estate.deeds[Int($0)]) }
+                    if cards > 0 { JailCard(count: cards) }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
             }
-            if estate.cards(of: table.mySeat) > 0 { JailRow(count: estate.cards(of: table.mySeat)) }
         } header: {
             Text("Your properties")
         } footer: {
-            if !mine.isEmpty { Text("Touch one to charge its rent, build on it or mortgage it.") }
+            if !mine.isEmpty { Text("Touch one to see its card, build on it or mortgage it.") }
         }
     }
 }
@@ -363,7 +465,7 @@ struct JailRow: View {
             nav.sheet = .jail
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "key.fill").frame(width: 28, height: 28).foregroundStyle(.orange)
+                JailSwatch()
                 Text("Get out of jail card").foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Text(count, format: .number).monospacedDigit().foregroundStyle(.secondary)
@@ -405,7 +507,8 @@ struct PlacesPage: View {
     }
 }
 
-/// A place: what can be done with it now, and its rents.
+/// A place: its card, as the one of the board, and what can be done with it
+/// now.
 struct PlaceView: View {
     @Environment(Store.self) private var store
     @Environment(Tabletop.self) private var table
@@ -413,34 +516,43 @@ struct PlaceView: View {
     @Environment(\.dismiss) private var dismiss
     let place: UInt8
 
-    /// What a utility's rent is times of.
-    @State private var dice: UInt32 = 7
     @State private var pitch: Pitch?
     @State private var renaming = false
     @State private var name = ""
 
     private var info: PlaceInfo { store.places[Int(place)] }
-    private var isUtility: Bool { info.group == Site.utilities }
 
     var body: some View {
         List {
             if let estate = table.estate {
                 let deed = estate.deeds[Int(place)]
                 Section {
+                    DeedCard(place: place, deed: deed).listRowInsets(EdgeInsets())
+                }
+                Section {
                     HStack(spacing: 12) {
-                        Swatch(place: place)
-                        Text(verbatim: table.name(deed.owner)).font(.headline)
+                        Label {
+                            Text(verbatim: table.name(deed.owner)).font(.headline)
+                        } icon: {
+                            Image(systemName: deed.owner == nil ? "building.columns" : "person")
+                        }
                         Spacer(minLength: 8)
                         if deed.mortgaged { Text("Mortgaged").foregroundStyle(.secondary) }
                         Buildings(level: deed.level)
                     }
+                    if let owner = deed.owner, deed.rent > 0 {
+                        NavigationLink {
+                            RentView(place: place)
+                        } label: {
+                            row(table.runs(owner) ? "Charge rent" : "Pay rent", "banknote", deed.tag(place, price: 0))
+                        }
+                    }
                 }
                 if let owner = deed.owner {
-                    owned(deed, owner)
+                    owned(estate, deed, owner)
                 } else {
                     forSale
                 }
-                rents(estate, deed)
             }
         }
         .navigationTitle(Text(verbatim: Site.name(place, table.placeNames)))
@@ -456,8 +568,6 @@ struct PlaceView: View {
             }
         }
         .closeButton { dismiss() }
-        // Its rent, from the moment it opens.
-        .modifier(Dealing(pitch: pitch == nil ? rent : nil))
         .alert("Rename", isPresented: $renaming) {
             TextField("Name", text: $name, prompt: Text(verbatim: Site.usual(place)))
             Button("Save") { store.namePlace(place, name) }
@@ -480,13 +590,13 @@ struct PlaceView: View {
                 Button {
                     pitch = Pitch(offer: Offer(gets: deedOnly, gives: Offer.money(info.price)), to: .bank)
                 } label: {
-                    action("Buy", "cart", info.price)
+                    row("Buy", "cart", info.price.formatted())
                 }
                 if !table.isGuest {
                     Button {
                         pitch = Pitch(offer: Offer(gets: Offer.money(info.price), gives: deedOnly), by: .bank)
                     } label: {
-                        action("Sell to a player", "person", info.price)
+                        row("Sell to a player", "person", info.price.formatted())
                     }
                     Button("Auction", systemImage: "megaphone") {
                         table.startAuction(place)
@@ -499,41 +609,24 @@ struct PlaceView: View {
         }
     }
 
-    /// Its owner charges it to whoever comes close; the others pay it to
-    /// them.
-    private var rent: Pitch? {
-        guard let deed = table.estate?.deeds[Int(place)], let owner = deed.owner else { return nil }
-        let amount = Offer.money(isUtility ? deed.rent * dice : deed.rent)
-        guard !amount.isEmpty else { return nil }
-        return table.runs(owner)
-            ? Pitch(offer: Offer(gets: amount), by: owner == table.mySeat ? .me : .seat(owner), rent: place)
-            : Pitch(offer: Offer(gives: amount), to: .seat(owner), rent: place)
-    }
-
     private var deedOnly: [Offer.Amount] { [Offer.Amount(resource: Thing.place(place), amount: 1)] }
 
     @ViewBuilder
-    private func owned(_ deed: DeedInfo, _ owner: UInt8) -> some View {
-        let runs = table.runs(owner)
-        if let rent {
+    private func owned(_ estate: EstateInfo, _ deed: DeedInfo, _ owner: UInt8) -> some View {
+        // Building is for the whole color.
+        let builds = Site.mates(place).contains { estate.deeds[Int($0)].can.contains(.build) && estate.deeds[Int($0)].owner == owner }
+        let rest = deed.can.filter { $0 != .build }
+        if table.runs(owner) && (builds || !rest.isEmpty) {
             Section {
-                if isUtility {
-                    Picker("Dice", selection: $dice) {
-                        ForEach(2...12, id: \.self) { n in Text(n, format: .number).tag(UInt32(n)) }
+                if builds {
+                    NavigationLink {
+                        HousesView(place: place)
+                    } label: {
+                        row(WorkKind.build.title, WorkKind.build.icon, info.house.formatted())
                     }
+                    .disabled(table.money(owner) < info.house)
                 }
-                LabeledContent(runs ? charge : pay) {
-                    Text(verbatim: table.text(runs ? rent.offer.gets : rent.offer.gives))
-                        .font(.largeTitle.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.primary)
-                }
-            }
-            CloseRows(pitch: rent)
-        }
-        if runs && !deed.can.isEmpty {
-            Section {
-                ForEach(deed.can, id: \.self) { work in
+                ForEach(rest, id: \.self) { work in
                     Button {
                         if table.isGuest {
                             let money = Offer.money(work.amount(info))
@@ -545,7 +638,8 @@ struct PlaceView: View {
                             table.act(.work(place: place, work: work), for: owner)
                         }
                     } label: {
-                        action(work.title, work.icon, work.amount(info), gets: work.pays)
+                        // + if the owner gets it from the bank.
+                        row(work.title, work.icon, (work.pays ? "+" : "") + work.amount(info).formatted())
                     }
                     .disabled(!work.pays && table.money(owner) < work.amount(info))
                 }
@@ -555,36 +649,62 @@ struct PlaceView: View {
         }
     }
 
-    private let charge: LocalizedStringKey = "Charge rent"
-    private let pay: LocalizedStringKey = "Pay rent"
-
-    /// With the money at the end: + if the owner gets it from the bank.
-    private func action(_ title: LocalizedStringKey, _ icon: String, _ amount: UInt32, gets: Bool = false) -> some View {
+    /// With the money at the end.
+    private func row(_ title: LocalizedStringKey, _ icon: String, _ amount: String) -> some View {
         HStack {
             Label(title, systemImage: icon)
             Spacer(minLength: 8)
-            Text(verbatim: (gets ? "+" : "") + amount.formatted()).monospacedDigit()
+            Text(verbatim: amount).monospacedDigit()
+        }
+    }
+}
+
+/// The card of a place: its color and name, its rents, and what building on
+/// it costs. The rent that counts now stands out.
+struct DeedCard: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    let place: UInt8
+    let deed: DeedInfo
+
+    private var info: PlaceInfo { store.places[Int(place)] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let symbol = Site.symbol(place) { Image(systemName: symbol) }
+                Text(verbatim: Site.name(place, table.placeNames)).multilineTextAlignment(.center)
+            }
+            .font(.headline)
+            .foregroundStyle(Site.ink(place))
+            .frame(maxWidth: .infinity)
+            .padding(14)
+            .background(Site.color(place))
+            VStack(spacing: 8) {
+                ForEach(lines.indices, id: \.self) { i in
+                    let now = i == current
+                    line(lines[i].0, (info.group == Site.utilities ? "× " : "") + lines[i].1.formatted())
+                        .fontWeight(now ? .bold : nil)
+                        .foregroundStyle(now || current == nil ? Color.primary : Color.secondary)
+                        .accessibilityAddTraits(now ? .isSelected : [])
+                }
+                Divider()
+                line("Price", info.price.formatted())
+                if info.house > 0 { line("Each building", info.house.formatted()) }
+                line("Mortgage value", info.mortgage.formatted())
+            }
+            .font(.subheadline)
+            .padding(16)
         }
     }
 
-    private func rents(_ estate: EstateInfo, _ deed: DeedInfo) -> some View {
-        Section("Rent") {
-            ForEach(lines.indices, id: \.self) { i in
-                let now = i == current(estate, deed)
-                LabeledContent(lines[i].0) {
-                    Text(verbatim: (isUtility ? "× " : "") + lines[i].1.formatted())
-                        .monospacedDigit()
-                        .foregroundStyle(now ? Color.primary : Color.secondary)
-                }
-                .fontWeight(now ? .semibold : nil)
-                .accessibilityAddTraits(now ? .isSelected : [])
-            }
-            LabeledContent("Price") { Text(info.price, format: .number).monospacedDigit() }
-            if info.house > 0 {
-                LabeledContent("Each building") { Text(info.house, format: .number).monospacedDigit() }
-            }
-            LabeledContent("Mortgage value") { Text(info.mortgage, format: .number).monospacedDigit() }
+    private func line(_ title: LocalizedStringKey, _ amount: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 8)
+            Text(verbatim: amount).monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var lines: [(LocalizedStringKey, UInt32)] {
@@ -601,10 +721,137 @@ struct PlaceView: View {
     }
 
     /// The line that counts now, if any.
-    private func current(_ estate: EstateInfo, _ deed: DeedInfo) -> Int? {
+    private var current: Int? {
         guard deed.owner != nil, !deed.mortgaged else { return nil }
         if info.house > 0 && deed.level > 0 { return Int(deed.level) + 1 }
         return lines.firstIndex { $0.1 == deed.rent }
+    }
+}
+
+/// The rent of a place: its owner charges it to whoever comes close, and the
+/// others pay it to them.
+struct RentView: View {
+    @Environment(Tabletop.self) private var table
+    let place: UInt8
+    /// What a utility's rent is times of.
+    @State private var dice: UInt32 = 7
+
+    private var isUtility: Bool { Site.group(place) == Site.utilities }
+
+    private var pitch: Pitch? {
+        guard let deed = table.estate?.deeds[Int(place)], let owner = deed.owner else { return nil }
+        let amount = Offer.money(isUtility ? deed.rent * dice : deed.rent)
+        guard !amount.isEmpty else { return nil }
+        return table.runs(owner)
+            ? Pitch(offer: Offer(gets: amount), by: table.by(owner), rent: place)
+            : Pitch(offer: Offer(gives: amount), to: .seat(owner), rent: place)
+    }
+
+    var body: some View {
+        List {
+            if let pitch {
+                Section {
+                    HStack(spacing: 12) {
+                        Swatch(place: place)
+                        Text(verbatim: Site.name(place, table.placeNames)).font(.headline)
+                    }
+                    if isUtility {
+                        Picker("Dice", selection: $dice) {
+                            ForEach(2...12, id: \.self) { n in Text(n, format: .number).tag(UInt32(n)) }
+                        }
+                    }
+                    LabeledContent(pitch.offer.gives.isEmpty ? charge : pay) {
+                        Text(verbatim: table.text(pitch.offer.gives.isEmpty ? pitch.offer.gets : pitch.offer.gives))
+                            .font(.largeTitle.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.primary)
+                    }
+                }
+                CloseRows(pitch: pitch)
+            }
+        }
+        .modifier(Dealing(pitch: pitch))
+        .navigationTitle("Rent")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private let charge: LocalizedStringKey = "Charge rent"
+    private let pay: LocalizedStringKey = "Pay rent"
+}
+
+/// How many houses go on each place of a color, to pay them at once.
+struct HousesView: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    let place: UInt8
+
+    /// The level each one will have, once the user changes it.
+    @State private var picked: [Int]?
+    @State private var pitch: Pitch?
+
+    private var mates: [UInt8] { Site.mates(place) }
+    private var now: [Int] { mates.map { Int(table.estate?.deeds[Int($0)].level ?? 0) } }
+
+    /// At first, one more on the place it was opened from, if it can be.
+    private var first: [Int] {
+        let can = table.estate?.deeds[Int(place)].can.contains(.build) ?? false
+        return zip(mates, now).map { $0 == place && can ? $1 + 1 : $1 }
+    }
+
+    var body: some View {
+        let (now, levels) = (now, picked ?? first)
+        let houses = zip(levels, now).map { UInt8(max($0 - $1, 0)) }
+        let total = houses.reduce(0) { $0 + UInt32($1) } * store.places[Int(place)].house
+        let owner = table.estate?.deeds[Int(place)].owner
+        let short = owner.map { table.money($0) < total } ?? true
+        List {
+            Section {
+                ForEach(mates.indices, id: \.self) { i in
+                    Stepper(value: Binding(get: { levels[i] }, set: { picked = even(levels, i, $0) }), in: now[i]...Int(Site.hotel)) {
+                        HStack(spacing: 12) {
+                            Swatch(place: mates[i])
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: Site.name(mates[i], table.placeNames))
+                                Buildings(level: UInt8(levels[i])).font(.caption).frame(height: 16)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("A color is built evenly: the others follow.")
+            }
+            Section {
+                LabeledContent("Total") {
+                    Text(total, format: .number).font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(Color.primary)
+                }
+                Button("Build", systemImage: "house.fill") {
+                    let houses = Data(houses)
+                    if table.isGuest {
+                        pitch = Pitch(offer: Offer(gives: Offer.money(total)), to: .bank, job: .houses(place: place, houses: houses))
+                    } else if let owner {
+                        // The bank is this same iPhone.
+                        table.act(.houses(place: place, houses: houses), for: owner)
+                        dismiss()
+                    }
+                }
+                .disabled(total == 0 || short)
+            } footer: {
+                if short { Text("There is not enough to pay that.").foregroundStyle(.red) }
+            }
+        }
+        // Something was built meanwhile.
+        .onChange(of: now) { picked = nil }
+        .navigationTitle("Build")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(get: { pitch != nil }, set: { if !$0 { pitch = nil } })) {
+            if let pitch { WhoPage(pitch: pitch) }
+        }
+    }
+
+    /// With that place at `level`, the rest at most one away.
+    private func even(_ levels: [Int], _ i: Int, _ level: Int) -> [Int] {
+        levels.indices.map { $0 == i ? level : min(max(levels[$0], level - 1), level + 1) }
     }
 }
 
@@ -613,8 +860,6 @@ struct JailView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
     @State private var pitch: Pitch?
-
-    private let card = [Offer.Amount(resource: Thing.jail, amount: 1)]
 
     var body: some View {
         List {
@@ -632,12 +877,12 @@ struct JailView: View {
                 Section {
                     if estate.cards(of: table.mySeat) > 0 {
                         Button("Use it", systemImage: "lock.open") {
-                            pitch = Pitch(offer: Offer(gives: card), to: .bank)
+                            pitch = .useJail
                         }
                     }
                     if estate.cardsLeft > 0 {
                         Button("Take one from the bank", systemImage: "key") {
-                            pitch = Pitch(offer: Offer(gets: card), to: .bank)
+                            pitch = .takeJail
                         }
                     }
                 }
