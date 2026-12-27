@@ -21,7 +21,7 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 
 - Datos y lógica en Rust: listos, con pruebas y `clippy`.
 - Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. **Aún no se han compilado** en Xcode ni probado en un iPhone (solo se revisó la sintaxis, los nombres del puente y las traducciones).
-- El ícono es **provisional** (la opción 1, solo para que compile): el usuario aún no elige entre las cuatro de `ios/icon/option-*.svg`. Al elegir: hacer sus capas en `ios/AppIcon.icon` como en Surca, agregarlo a `project.yml` y borrar las otras.
+- El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` y `tints` (de cristal) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
 - Falta en Apple: Bundle ID `io.github.4phr0d1t3.igra`, perfil "Igra App Store", la app en App Store Connect y las 4 propinas. Falta en GitHub: los 4 secretos (`IOS_P12_BASE64`, `IOS_P12_PASSWORD`, `IOS_PROFILE_BASE64`, `ASC_KEY_P8`), los de Surca con el perfil de Igra.
 - Las traducciones nuevas no las ha revisado un nativo.
 
@@ -86,7 +86,7 @@ cargo bench -p igra-core
 
 1. ✅ Datos y lógica en Rust.
 2. (Falta compilar y probar) Pantallas en un solo iPhone.
-3. Ícono elegido, en capas.
+3. ✅ Ícono, en capas (falta verlo en el iPhone).
 4. Pasar dinero entre iPhones.
 5. Publicar: textos en 9 idiomas, propinas y capturas.
 
