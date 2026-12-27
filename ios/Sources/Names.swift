@@ -20,24 +20,21 @@ extension GameKind {
         }
     }
 
-    var icon: String {
+    /// As in the app's icon. The fingerprint is its own drawing: Apple keeps
+    /// the symbol of one for Touch ID.
+    var icon: Image {
         switch self {
-        case .money: "banknote"
-        case .resources: "shippingbox"
-        case .detective: "magnifyingglass"
+        case .money: Image(systemName: "banknote")
+        case .resources: Image(systemName: "hexagon")
+        case .detective: Image("Fingerprint")
         }
     }
-
-    /// What + adds to a game going on.
-    var action: LocalizedStringKey { self == .detective ? "New suggestion" : "New transfer" }
 
     var fewest: Int { self == .detective ? 3 : 2 }
     var most: Int { self == .money ? 8 : 6 }
 }
 
 extension GameInfo {
-    var actionSheet: Sheet { kind == .detective ? .suggestion(index) : .transfer(index, nil) }
-
     var date: Date { Date(timeIntervalSince1970: TimeInterval(started)) }
 
     func name(_ seat: UInt8) -> String {
@@ -58,8 +55,8 @@ extension GameInfo {
 /// What players have in a game of resources, in Rust's order.
 enum Resource {
     static let names: [LocalizedStringResource] = ["Wood", "Brick", "Wool", "Grain", "Ore"]
-    static let icons = ["tree.fill", "square.grid.3x2.fill", "cloud.fill", "laurel.leading", "mountain.2.fill"]
-    static let colors: [Color] = [.green, .red, .mint, .yellow, .gray]
+    /// Apple's emoji: SF Symbols has no brick, sheep or wheat.
+    static let icons = ["🪵", "🧱", "🐑", "🌾", "🪨"]
 }
 
 /// The cards of a detective's game, in Rust's order: 6 suspects, 6 weapons

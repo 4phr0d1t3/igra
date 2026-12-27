@@ -4,9 +4,10 @@
 //! trade), and that is how Swift counts them.
 
 use igra_core::cards::HIDDEN;
-use igra_core::play::Action;
+use igra_core::play::{Action, BANK};
 use igra_core::{Play, Suggestion};
 
+use crate::detective::numbers;
 use crate::error::Result;
 use crate::model::{PlayDetail, PlayInfo, SuggestionInput, Transfer};
 use crate::shelf::{Shelf, State};
@@ -21,8 +22,16 @@ impl Shelf {
         let mut s = self.lock();
         s.game(game)?;
         let mut plays: Vec<PlayInfo> = Vec::new();
-        let mut number = 0;
-        for play in s.first_plays(game, None)? {
+        let all = s.first_plays(game, None)?;
+        let said: Vec<Suggestion> = all
+            .iter()
+            .filter_map(|p| match p.action {
+                Action::Suggest(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let mut numbers = numbers(&said).into_iter();
+        for play in all {
             let detail = match play.action {
                 Action::Move(m) => {
                     let transfer = Transfer {
@@ -31,6 +40,30 @@ impl Shelf {
                         resource: m.resource,
                         amount: m.amount,
                     };
+                    // The cost of what was built, and what a bankrupt left.
+                    if play.joined
+                        && let Some(PlayInfo { detail, .. }) = plays.last_mut()
+                    {
+                        match detail {
+                            PlayDetail::Step { .. } => continue,
+                            PlayDetail::Out { transfers, .. } => {
+                                transfers.push(transfer);
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // The payment of what was done with a place.
+                    if play.joined
+                        && let Some(PlayInfo {
+                            detail: PlayDetail::Work { seat, amount, .. },
+                            ..
+                        }) = plays.last_mut()
+                    {
+                        *seat = if m.from == BANK { m.to } else { m.from };
+                        *amount = m.amount;
+                        continue;
+                    }
                     if play.joined
                         && let Some(PlayInfo {
                             detail: PlayDetail::Moves { transfers },
@@ -44,17 +77,30 @@ impl Shelf {
                         transfers: vec![transfer],
                     }
                 }
-                Action::Suggest(s) => {
-                    number += 1;
-                    PlayDetail::Suggestion {
-                        number,
-                        input: input(s),
-                    }
-                }
+                Action::Suggest(s) => PlayDetail::Suggestion {
+                    number: numbers.next().flatten(),
+                    input: input(s),
+                },
                 Action::Mark { holder, card, mark } => PlayDetail::Mark {
                     seat: (holder != HIDDEN).then_some(holder),
                     card,
                     mark: mark.into(),
+                },
+                // A building sold because of a bankruptcy.
+                Action::Work { .. } if play.joined => continue,
+                Action::Work { place, work } => PlayDetail::Work {
+                    seat: 0,
+                    place,
+                    work: work.into(),
+                    amount: 0,
+                },
+                Action::Out { seat } => PlayDetail::Out {
+                    seat,
+                    transfers: Vec::new(),
+                },
+                Action::Step { seat, step } => PlayDetail::Step {
+                    seat,
+                    step: step.into(),
                 },
             };
             plays.push(PlayInfo {

@@ -1,0 +1,441 @@
+import SwiftUI
+
+extension StepKind {
+    /// In the order of Rust's costs.
+    static let paid: [StepKind] = [.road, .settlement, .city, .card]
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .road: "Road"
+        case .settlement: "Settlement"
+        case .city: "City"
+        case .card: "Development card"
+        case .play: "Use a card"
+        case .point: "Show a point card"
+        case .longestRoad: "Longest road"
+        case .largestArmy: "Largest army"
+        }
+    }
+
+    /// In the plays of a game.
+    var past: LocalizedStringResource {
+        switch self {
+        case .road: "Built a road"
+        case .settlement: "Built a settlement"
+        case .city: "Built a city"
+        case .card: "Bought a card"
+        case .play: "Used a card"
+        case .point: "Showed a point card"
+        case .longestRoad: "Longest road"
+        case .largestArmy: "Largest army"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .road: "road.lanes"
+        case .settlement: "house.fill"
+        case .city: "building.2.fill"
+        case .card: "rectangle.portrait.fill"
+        case .play: "rectangle.portrait.and.arrow.forward"
+        case .point: "star.fill"
+        case .longestRoad: "point.topleft.down.to.point.bottomright.curvepath"
+        case .largestArmy: "shield.fill"
+        }
+    }
+}
+
+extension VillageInfo {
+    func count(_ step: StepKind) -> UInt8 {
+        switch step {
+        case .road: roads
+        case .settlement: settlements
+        case .city: cities
+        case .card, .play: cards
+        case .point: pointCards
+        case .longestRoad: longestRoad ? 1 : 0
+        case .largestArmy: largestArmy ? 1 : 0
+        }
+    }
+}
+
+/// The buttons of a game of resources: what this iPhone's player can do.
+struct VillageButtons: View {
+    @Environment(Tabletop.self) private var table
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                SheetButton(sheet: .take, title: "Take", icon: "tray.and.arrow.down", main: true)
+                SheetButton(sheet: .build, title: "Build", icon: "hammer", main: true)
+            }
+            HStack(spacing: 12) {
+                SheetButton(sheet: .deal(.trade), title: Deal.trade.title, icon: Deal.trade.icon)
+                SheetButton(sheet: .swap, title: "Bank", icon: "building.columns")
+            }
+            SheetButton(sheet: .robber, title: "Robber", icon: "hand.raised")
+                .disabled(table.robber != nil)
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+    }
+}
+
+/// Whom this iPhone does it for. Only on the one that keeps the game, when
+/// there are players without an iPhone.
+struct SeatPicker: View {
+    @Environment(Tabletop.self) private var table
+    let title: LocalizedStringKey
+    @Binding var seat: UInt8
+
+    var body: some View {
+        if table.running.count > 1 {
+            Picker(title, selection: $seat) {
+                ForEach(table.running, id: \.self) { Text(verbatim: table.name($0)).tag($0) }
+            }
+        }
+    }
+}
+
+/// How many of a resource.
+struct ResourceStepper: View {
+    let resource: Int
+    @Binding var amount: UInt32
+    var most: UInt32 = 99
+
+    var body: some View {
+        Stepper(value: $amount, in: 0...most) {
+            LabeledContent {
+                Text(amount, format: .number).monospacedDigit()
+            } label: {
+                Label {
+                    Text(Resource.names[resource])
+                } icon: {
+                    Text(verbatim: Resource.icons[resource])
+                }
+            }
+        }
+    }
+}
+
+extension Offer {
+    /// By resource, the ones that are something.
+    static func amounts(_ side: [UInt32]) -> [Amount] {
+        side.indices.filter { side[$0] > 0 }.map { Amount(resource: UInt8($0), amount: side[$0]) }
+    }
+}
+
+/// What the dice gave.
+struct TakeView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+    @State private var amounts = [UInt32](repeating: 0, count: Resource.icons.count)
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        Form {
+            Section { SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 })) }
+            Section {
+                ForEach(amounts.indices, id: \.self) { ResourceStepper(resource: $0, amount: $amounts[$0], most: 19) }
+            } footer: {
+                Text("What your settlements and cities get from the bank with this roll.")
+            }
+        }
+        .navigationTitle("Take")
+        .formButtons(save: "Take", ready: amounts.contains { $0 > 0 }) {
+            table.act(.take(Offer.amounts(amounts)), for: who)
+            dismiss()
+        }
+    }
+}
+
+/// Several of one resource for one of another, with the bank or a port.
+struct SwapView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+    @State private var rate: UInt32 = 4
+    @State private var give: UInt8 = 0
+    @State private var get: UInt8 = 1
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        let has = table.has(who)
+        let enough = has.indices.contains(Int(give)) && has[Int(give)] >= rate
+        Form {
+            Section {
+                SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
+                Picker("Rate", selection: $rate) {
+                    ForEach([UInt32(4), 3, 2], id: \.self) { Text(verbatim: "\($0) : 1").tag($0) }
+                }
+            } footer: {
+                Text("3 : 1 or 2 : 1 only if you have the port.")
+            }
+            Section("You give") { ResourcePicker(resource: $give) }
+            Section("You get") { ResourcePicker(resource: $get) }
+            if !enough {
+                Section { Text("There is not enough to pay that.").foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("Bank")
+        .formButtons(save: "Trade", ready: enough && give != get) {
+            table.act(.swap(give: give, get: get, rate: rate), for: who)
+            dismiss()
+        }
+    }
+}
+
+/// What can be built, with its cost, and what else gives points.
+struct BuildView: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        List {
+            if let villages = table.villages, villages.indices.contains(Int(who)) {
+                let mine = villages[Int(who)]
+                Section {
+                    SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
+                    LabeledContent("Points") { Text(Int(mine.points), format: .number).monospacedDigit() }
+                }
+                Section {
+                    ForEach(StepKind.paid.indices, id: \.self) { i in
+                        let cost = store.costs[i]
+                        row(StepKind.paid[i], mine, who, cost: cost)
+                            .disabled(!mine.can.contains(StepKind.paid[i]) || !affords(who, cost))
+                    }
+                }
+                Section {
+                    ForEach([StepKind.play, .point], id: \.self) { step in
+                        row(step, mine, who).disabled(!mine.can.contains(step))
+                    }
+                    ForEach([StepKind.longestRoad, .largestArmy], id: \.self) { step in
+                        Toggle(isOn: Binding(
+                            get: { mine.count(step) > 0 },
+                            set: { on in if on != (mine.count(step) > 0) { table.act(.step(step), for: who) } })
+                        ) {
+                            Label(step.title, systemImage: step.icon)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Build")
+        .closeButton { dismiss() }
+        .modifier(ErrorAlert())
+    }
+
+    private func affords(_ seat: UInt8, _ cost: [UInt32]) -> Bool {
+        let has = table.has(seat)
+        return has.count == cost.count && cost.indices.allSatisfy { has[$0] >= cost[$0] }
+    }
+
+    private func row(_ step: StepKind, _ mine: VillageInfo, _ seat: UInt8, cost: [UInt32] = []) -> some View {
+        Button {
+            table.act(.step(step), for: seat)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(step.title, systemImage: step.icon)
+                    if !cost.isEmpty { Text(verbatim: table.text(Offer.amounts(cost))).font(.footnote) }
+                }
+                Spacer(minLength: 8)
+                Text(Int(mine.count(step)), format: .number).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Someone moves the robber.
+struct RobberView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        List {
+            Section { SeatPicker(title: "Who moves it", seat: Binding(get: { who }, set: { seat = $0 })) }
+            Section {
+                Button("A 7 came up", systemImage: "dice") { move(who, knight: false) }
+                Button("A knight was used", systemImage: "shield") { move(who, knight: true) }
+            } footer: {
+                Text("With a 7, whoever has more than 7 cards gives half back.")
+            }
+        }
+        .navigationTitle("Robber")
+        .closeButton { dismiss() }
+    }
+
+    private func move(_ seat: UInt8, knight: Bool) {
+        table.act(.robber(knight: knight), for: seat)
+        nav.sheet = nil
+    }
+}
+
+/// While the robber moves, on every iPhone: who gives cards back, and then
+/// whom one is taken from.
+struct RobberRows: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let robber: Robber
+
+    var body: some View {
+        let owing = robber.owes.indices.filter { robber.owes[$0] > 0 }.map { UInt8($0) }
+        Section("Robber") {
+            ForEach(owing, id: \.self) { seat in
+                LabeledContent {
+                    if table.runs(seat) {
+                        Button("Choose") { nav.sheet = .discard(seat) }.buttonStyle(.bordered)
+                    }
+                } label: {
+                    Text("\(table.name(seat)) gives back \(Int(robber.owes[Int(seat)]))")
+                }
+            }
+            if owing.isEmpty {
+                if table.runs(robber.by) {
+                    ForEach(victims, id: \.self) { seat in
+                        Button("Take a card from \(table.name(seat))", systemImage: "hand.raised") {
+                            table.act(.steal(from: seat), for: robber.by)
+                        }
+                    }
+                    Button("From nobody") { table.act(.steal(from: nil), for: robber.by) }
+                } else {
+                    Text("\(table.name(robber.by)) chooses whom to take a card from.").foregroundStyle(.secondary)
+                }
+            }
+            if !table.isGuest { Button("Cancel", role: .destructive) { table.stopRobber() } }
+        }
+    }
+
+    private var victims: [UInt8] {
+        table.playing.filter { $0 != robber.by && table.has($0).contains { $0 > 0 } }
+    }
+}
+
+/// What a player gives back because of the robber.
+struct DiscardView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    let seat: UInt8
+    @State private var amounts = [UInt32](repeating: 0, count: Resource.icons.count)
+
+    var body: some View {
+        let has = table.has(seat)
+        let owes = table.robber.map { $0.owes[Int(seat)] } ?? 0
+        let chosen = amounts.reduce(0, +)
+        Form {
+            Section {
+                ForEach(has.indices, id: \.self) { ResourceStepper(resource: $0, amount: $amounts[$0], most: has[$0]) }
+            } header: {
+                Text("\(Int(chosen)) of \(Int(owes))")
+            }
+        }
+        .navigationTitle(Text("\(table.name(seat)) gives back \(Int(owes))"))
+        .formButtons(save: "Done", ready: owes > 0 && chosen == owes) {
+            table.act(.discard(Offer.amounts(amounts)), for: seat)
+            dismiss()
+        }
+    }
+}
+
+/// What a player has built, in their card.
+struct VillageRow: View {
+    let village: VillageInfo
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(StepKind.paid, id: \.self) { step in
+                HStack(spacing: 4) {
+                    Image(systemName: step.icon).foregroundStyle(.secondary)
+                    Text(Int(village.count(step)), format: .number).monospacedDigit()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(step.title)
+                .accessibilityValue(Text(Int(village.count(step)), format: .number))
+            }
+            Spacer(minLength: 0)
+            ForEach([StepKind.longestRoad, .largestArmy].filter { village.count($0) > 0 }, id: \.self) { step in
+                Image(systemName: step.icon).foregroundStyle(.orange).accessibilityLabel(step.title)
+            }
+        }
+        .font(.footnote)
+    }
+}
+
+/// Who has won, and how to end it there.
+struct ChampionRows: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let seat: UInt8
+
+    var body: some View {
+        Section {
+            WinnerLabel(name: table.name(seat))
+            if !table.isGuest {
+                Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
+            }
+        }
+    }
+}
+
+struct WinnerLabel: View {
+    let name: String
+
+    var body: some View {
+        Label {
+            Text("\(name) won").font(.headline)
+        } icon: {
+            Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+        }
+    }
+}
+
+/// A player gives up all they have.
+struct BankruptView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+    /// No seat is the bank.
+    @State private var to: UInt8?
+    @State private var sure = false
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        let others = table.playing.filter { $0 != who }
+        let taker = to.flatMap { others.contains($0) ? $0 : nil }
+        Form {
+            Section {
+                SeatPicker(title: "Who", seat: Binding(get: { who }, set: { seat = $0 }))
+                Picker("Gives everything to", selection: Binding(get: { taker }, set: { to = $0 })) {
+                    Text("Bank").tag(UInt8?.none)
+                    ForEach(others, id: \.self) { Text(verbatim: table.name($0)).tag(UInt8?.some($0)) }
+                }
+            } footer: {
+                Text("Whom they owe. Their houses and hotels are sold to the bank first, for half.")
+            }
+            Section {
+                Button("Bankruptcy", role: .destructive) { sure = true }
+                    .confirmationDialog(
+                        Text("\(table.name(who)) goes bankrupt?"), isPresented: $sure, titleVisibility: .visible
+                    ) {
+                        Button("Bankruptcy", role: .destructive) {
+                            table.act(.bankrupt(to: taker), for: who)
+                            nav.sheet = nil
+                        }
+                    } message: {
+                        Text("They leave the game and can't play any more.")
+                    }
+            }
+        }
+        .navigationTitle("Bankruptcy")
+        .closeButton { dismiss() }
+    }
+}

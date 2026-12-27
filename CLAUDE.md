@@ -20,7 +20,8 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 ## Estado (27 de diciembre de 2026)
 
 - Datos y lógica en Rust: listos, con pruebas y `clippy`.
-- Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. Compilan en Xcode 27 y la 1.0.0 (build 1) se subió a TestFlight el 27 de diciembre de 2026. **Aún no se han probado** en un iPhone.
+- Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. Compilan en Xcode 27 y la 1.0.0 (build 1) se subió a TestFlight el 27 de diciembre de 2026.
+- Build 2 (desplegado el 27 de diciembre de 2026), a petición del usuario: cobrar, pagar e intercambiar acercando iPhones; tablero clásico con compra, renta, casas, hipotecas, subastas, tarjeta de la cárcel y bancarrota; construir, puntos, ladrón y cambio con el banco en Recursos; ganador de cada partida; emojis de Apple en los recursos, íconos de tipo de juego nuevos, hoja de detective con casillas de 44 puntos que se marcan al tocarlas y la sugerencia escrita en la misma hoja, jugadores en tarjetas (dos columnas donde caben) y el menú "Más" en la columna del Duo. La conexión y los tratos se probaron en Linux, con el Swift oficial y módulos falsos de Apple; **falta compilar en Xcode y probar con 2 iPhones**.
 - El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` (de cristal, todas del mismo blanco puro) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
 - Ya están el Bundle ID, el perfil "Igra App Store", la app en App Store Connect y los 4 secretos del repo (los mismos de Surca, con el perfil de Igra; dónde están los originales lo dice el `CLAUDE.md` de Tally). Faltan las 4 propinas.
 - Las traducciones nuevas no las ha revisado un nativo.
@@ -38,14 +39,47 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 - **Una partida a la vez**. Una terminada se puede continuar si no hay otra.
 - **Una partida es solo sus jugadas**, en orden: saldos y hoja se calculan de ellas. Así se puede deshacer y ver una partida jugada por jugada.
 - **El banco nunca se acaba**; un jugador no puede dar lo que no tiene.
-- **Por ahora, un solo iPhone** lleva la partida. Pasar dinero acercando iPhones es la fase siguiente (abajo).
+- **Un iPhone lleva la partida** y es el banco; los demás se unen a él (abajo). Sin conectar a nadie, todo funciona en uno solo.
+- **Los recursos llevan los emojis de Apple** (SF Symbols no tiene ladrillo, oveja ni trigo). La huella de Detective es un dibujo propio, el del ícono: Apple reserva el símbolo de la huella para Touch ID.
 
-## Pasar dinero entre iPhones (pendiente)
+## Pasar dinero entre iPhones
 
-- El usuario quiere hacerlo con el gesto de acercar los iPhones, sin Wi-Fi.
-- Apple no abre el NFC directo entre iPhones a apps así. Opción: Bluetooth (Multipeer Connectivity) más la distancia por UWB (Nearby Interaction); los iPhone sin UWB tocarían el nombre en la pantalla.
-- Falta saber qué modelos de iPhone usan sus jugadores.
-- Un jugador es el banco: su iPhone guarda la partida, y los otros le piden los movimientos.
+- Lo pidió el usuario: primero se marca cuánto, luego se acercan los iPhones y el otro acepta. Quería el NFC de pago; Apple no lo permite para un juego, así que eligió Bluetooth más distancia.
+- `Wire.swift` (Network framework, `_igra._tcp`, también en `Info.plist`) conecta los iPhones directo por Wi-Fi, sin red ni internet y cifrado con CryptoKit. No se usa Multipeer Connectivity: Xcode 27 la declara obsoleta. El usuario no quiere Bluetooth ni tarjetas NFC: el gesto es el de compartir un contacto.
+- `Tabletop.swift`: la partida entre iPhones. Nearby Interaction (UWB) dice cuál se acercó, a menos de 15 cm. Sin UWB (los SE, el 16e) se toca el nombre.
+- Todos hablan solo con el iPhone que lleva la partida; solo él cambia algo, con `Shelf.transfer`. Contesta el otro jugador; por el banco y por quien no tiene iPhone, contesta el que lleva la partida.
+- Si uno cobra y el otro paga lo mismo a la vez, se hace una sola vez, sin preguntar. Si no es lo mismo, solo queda el primero.
+- iPhones nuevos entran solo con la pantalla "Conectar iPhones" abierta; los que ya entraron vuelven solos a su lugar. iOS corta la conexión cuando la app sale de la pantalla.
+- Si cambian los mensajes (`Message`, `SharedGame`), subir `Radio.version`.
+- Si falta el permiso de red local, la app lo dice y abre Configuración.
+- Por probar: que NameDrop no se active al acercarlos, que el Duo tenga UWB y si medir la distancia exige el Bluetooth encendido.
+
+## Tablero clásico
+
+- Toda partida nueva de Dinero lo lleva: 28 propiedades con precios y rentas de la edición clásica (`estate.rs`). Sin nombres de calles (marca registrada): color y número, y quien lleva la partida les puede cambiar el nombre para siempre.
+- En una partida con tablero, el `resource` de un movimiento es: 0 dinero, 1 a 28 propiedades, 29 tarjeta de la cárcel. Así un trato mezcla todo y se deshace junto.
+- Comprarle al banco lo acepta quien lleva la partida; construir e hipotecar es al momento.
+- Se construye parejo; una propiedad cuyo color tiene casas no se hipoteca ni cambia de dueño. El 10% al levantar la hipoteca se redondea hacia arriba.
+- Subasta: la abre y la cierra quien lleva la partida, sin reloj; oferta también por quien no tiene iPhone. No se guarda: si se cierra la app, se abre otra vez.
+
+## Recursos
+
+- Toda partida nueva lleva lo construido (`village.rs`): cada quien empieza con 2 poblados y 2 caminos. Costos, piezas y puntos son los del juego clásico; a los 10 puntos la app avisa quién ganó.
+- Tomar del banco, construir, cambiar con el banco (4, 3 o 2 por 1) y el ladrón son al momento; solo los tratos entre jugadores se aceptan.
+- La app no conoce el tablero ni los dados: cada quien toma sus recursos, y el camino más largo, el ejército y las cartas de punto se marcan a mano.
+- El ladrón a medias (`Robber`), como la subasta, no se guarda.
+
+## Detective
+
+- Método de números: cada jugador tiene los suyos (1, 2, 3...) en su columna, uno por cada carta que mostró sin que la vieras. Reglas de `cards.rs`: dos tachadas dan la tercera; cartas repartidas por mano; y si sus números sin cartas en común ya llenan lo que le falta, lo demás se tacha.
+- Tocar una casilla: ✓, ✕, vacía. Lo que la app dedujo no se toca; se corrige con Deshacer. Tocar varias veces seguidas la misma casilla es una sola jugada.
+- Sugerencia: se tocan los nombres de las tres cartas y abajo sale una barra con quién pregunta, quién mostró y cuál. No se guarda hasta decir quién mostró: "Nadie" también se elige.
+- Con 4 o 5 jugadores se pregunta quién tiene una carta más (`extra` en `games.igr`); se puede dejar sin contestar.
+
+## Terminar
+
+- Solo quien lleva la partida la termina, y elige quién ganó (`winner` en `games.igr`).
+- Bancarrota: vende las casas a mitad de precio y le da todo a quien le debe o al banco. Cuando queda uno, la app avisa que ganó.
 
 ## Stack
 
@@ -62,10 +96,12 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
   - `game.rs`: partidas (`games.igr`, `IGRG`) y jugadores (`players.igr`, `IGRP`). El asiento 0 es el usuario; los demás, en orden de turno.
   - `play.rs`: jugadas, un `plays-<partida>.igr` por partida (`IGRL`). `joined` une las que se hacen juntas (los dos lados de un intercambio).
   - `purse.rs`: lo que tiene cada jugador.
+  - `village.rs`: lo construido con recursos y sus puntos.
+  - `estate.rs`: el tablero clásico, de quién es cada propiedad y sus reglas. `place.rs`: los nombres que les pone el usuario (`places.igr`, `IGRB`).
   - `cards.rs`: la hoja de detective y sus deducciones (el método de números). Una prueba reparte 300 partidas al azar y revisa que nunca deduzca algo falso.
   - `settings.rs`: color de la app y bloqueo (`settings.igr`, `IGRC`).
-- `ffi/`: lo que ve Swift: `Shelf`. No tiene reloj: Swift dice la hora. `shelf.rs` (partidas), `plays.rs` (listar y deshacer), `purses.rs` (dinero y recursos), `detective.rs`, `backup.rs`, `preferences.rs`. `tests/session.rs`: partidas completas.
-- `ios/Sources/`: `Store` (envuelve a `Shelf`), `Root` (pestañas y riel del Duo, los de Surca), `GameView` (partida actual), `CardsView` (hoja y sugerencias), `Forms` (partida nueva, movimiento, nota), `HistoryView`, `Names` (textos y símbolos de los números de Rust), y `SettingsView`, `LockView`, `TipsView`, `DataView` y `Look`, los de Surca.
+- `ffi/`: lo que ve Swift: `Shelf`. No tiene reloj: Swift dice la hora. `shelf.rs` (partidas), `plays.rs` (listar y deshacer), `purses.rs` (dinero, recursos y tratos), `board.rs` (tablero y bancarrota), `villages.rs` (construir), `detective.rs`, `backup.rs`, `preferences.rs`. `tests/session.rs`: partidas completas.
+- `ios/Sources/`: `Store` (envuelve a `Shelf`), `Tabletop` y `Wire` (los iPhones conectados), `Root` (pestañas y riel del Duo, los de Surca), `GameView` (partida actual, propia o de otro iPhone), `DealView` (cobrar, pagar, intercambiar, conectar y unirse), `Places` (propiedades, cárcel y subasta), `Villages` (construir, tomar, ladrón, ganador y bancarrota), `CardsView` (hoja y la barra de la sugerencia), `Forms` (partida nueva, movimiento, nota), `HistoryView`, `Names` (textos y símbolos de los números de Rust), y `SettingsView`, `LockView`, `TipsView`, `DataView` y `Look`, los de Surca.
 
 ## Reglas
 
@@ -85,9 +121,9 @@ cargo bench -p igra-core
 ## Plan de la 1.0
 
 1. ✅ Datos y lógica en Rust.
-2. (Falta probar) Pantallas en un solo iPhone.
+2. (Falta probar) Pantallas.
 3. ✅ Ícono, en capas (falta verlo en el iPhone).
-4. Pasar dinero entre iPhones.
+4. (Falta compilar y probar) Pasar dinero entre iPhones, y el tablero clásico.
 5. Publicar: textos en 9 idiomas, propinas y capturas.
 
 Ideas: nombres de cartas editables (cada edición cambia), más tipos de juego (marcador de puntos).

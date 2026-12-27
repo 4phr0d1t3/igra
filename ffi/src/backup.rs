@@ -10,7 +10,13 @@ use crate::error::{Result, ShelfError};
 use crate::shelf::{Shelf, State};
 
 /// Every file but the plays.
-const FILES: [&str; 4] = ["texts.igr", "games.igr", "players.igr", "settings.igr"];
+const FILES: [&str; 5] = [
+    "texts.igr",
+    "games.igr",
+    "players.igr",
+    "places.igr",
+    "settings.igr",
+];
 
 #[allow(clippy::needless_pass_by_value)] // UniFFI hands every argument over owned.
 #[uniffi::export]

@@ -3,6 +3,8 @@ import SwiftUI
 /// The one `Store`. Opened once, on first use.
 enum Shared {
     static let opened = Result { try Store() }
+    /// The players' iPhones around it.
+    static let tabletop = (try? opened.get()).map { Tabletop(store: $0) }
 }
 
 @main
@@ -17,6 +19,7 @@ struct IgraApp: App {
                 RootView()
                     .modifier(AppLock())
                     .environment(store)
+                    .environment(Shared.tabletop)
                     .task { await finishPendingTips() }
             case .failure(let error):
                 ContentUnavailableView(

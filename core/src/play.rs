@@ -4,7 +4,8 @@
 //! | bytes  | field    | type                                             |
 //! |--------|----------|--------------------------------------------------|
 //! | 0      | flags    | u8: 1 used, 2 done together with the one before  |
-//! | 1      | kind     | u8: 0 move, 1 suggestion, 2 mark                 |
+//! | 1      | kind     | u8: 0 move, 1 suggestion, 2 mark, 3 work,        |
+//! |        |          | 4 out, 5 step                                    |
 //! | 2..8   | seats    | see below                                        |
 //! | 8..16  | time     | i64: Unix time                                   |
 //! | 16..20 | amount   | u32: how much moves (move)                       |
@@ -15,6 +16,9 @@
 //! | move       | from   | to      | resource |        |        |       |
 //! | suggestion | asker  | suspect | weapon   | room   | shower | shown |
 //! | mark       | holder | card    | mark     |        |        |       |
+//! | work       | place  | what    |          |        |        |       |
+//! | out        | seat   |         |          |        |        |       |
+//! | step       | seat   | what    |          |        |        |       |
 //!
 //! 255 is the bank in a move, nobody or an unknown card in a suggestion, and
 //! the hidden cards in a mark.
@@ -22,9 +26,11 @@
 use std::io;
 
 use crate::cards::{CARDS, HIDDEN, Mark, Suggestion};
+use crate::estate::{PLACES, Work};
 use crate::game::MAX_PLAYERS;
 use crate::store::invalid;
 use crate::table::{Slot, USED, field, put};
+use crate::village::Step;
 
 const JOINED: u8 = 2;
 /// The bank's place in a move.
@@ -49,6 +55,20 @@ pub enum Action {
         holder: u8,
         card: u8,
         mark: Mark,
+    },
+    /// Building on a place of the board, or mortgaging it.
+    Work {
+        place: u8,
+        work: Work,
+    },
+    /// A player is bankrupt: the ones joined to it give all they had away.
+    Out {
+        seat: u8,
+    },
+    /// Building with resources.
+    Step {
+        seat: u8,
+        step: Step,
     },
 }
 
@@ -84,6 +104,18 @@ impl Slot for Play {
             Action::Mark { holder, card, mark } => {
                 b[1] = 2;
                 put(&mut b, 2, [holder, card, mark as u8]);
+            }
+            Action::Work { place, work } => {
+                b[1] = 3;
+                put(&mut b, 2, [place, work as u8]);
+            }
+            Action::Out { seat } => {
+                b[1] = 4;
+                b[2] = seat;
+            }
+            Action::Step { seat, step } => {
+                b[1] = 5;
+                put(&mut b, 2, [seat, step as u8]);
             }
         }
         b
@@ -135,6 +167,23 @@ impl Slot for Play {
                     mark,
                 }
             }
+            3 => {
+                let [place, what] = field(b, 2);
+                let work = Work::ALL.get(usize::from(what));
+                let Some(&work) = work.filter(|_| usize::from(place) < PLACES) else {
+                    return Err(invalid("unknown work on the board"));
+                };
+                Action::Work { place, work }
+            }
+            4 if seat(b[2]) => Action::Out { seat: b[2] },
+            5 => {
+                let [who, what] = field(b, 2);
+                let step = Step::ALL.get(usize::from(what));
+                let Some(&step) = step.filter(|_| seat(who)) else {
+                    return Err(invalid("an unknown step"));
+                };
+                Action::Step { seat: who, step }
+            }
             _ => return Err(invalid("unknown play")),
         };
         Ok(Self {
@@ -175,6 +224,15 @@ mod tests {
                 card: 20,
                 mark: Mark::No,
             },
+            Action::Work {
+                place: 27,
+                work: Work::Redeem,
+            },
+            Action::Out { seat: 7 },
+            Action::Step {
+                seat: 5,
+                step: Step::LargestArmy,
+            },
         ];
         for (joined, action) in actions.into_iter().enumerate() {
             let play = Play {
@@ -202,6 +260,19 @@ mod tests {
             let mut b = play.to_bytes();
             b[at] = value;
             assert!(Play::from_bytes(&b).is_err(), "byte {at}");
+        }
+        let work = Play {
+            time: 0,
+            joined: false,
+            action: Action::Work {
+                place: 0,
+                work: Work::Build,
+            },
+        };
+        for (kind, seat, what) in [(3, 28, 0), (3, 0, 4), (4, 8, 0), (5, 8, 0), (5, 0, 8)] {
+            let mut b = work.to_bytes();
+            put(&mut b, 1, [kind, seat, what]);
+            assert!(Play::from_bytes(&b).is_err(), "kind {kind}");
         }
     }
 }

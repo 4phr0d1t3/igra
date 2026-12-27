@@ -18,9 +18,10 @@ struct HistoryView: View {
                             Text(game.date, format: .dateTime.day().month().year())
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if let winner = game.winner { WinnerLabel(name: game.name(winner)).font(.subheadline) }
                         }
                     } icon: {
-                        Image(systemName: game.kind.icon).foregroundStyle(store.accent)
+                        game.kind.icon.foregroundStyle(store.accent)
                     }
                 }
             }
@@ -42,6 +43,7 @@ struct HistoryView: View {
 /// how it stood after each one.
 struct PastGamePage: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     let index: UInt32
     /// How many plays are done; all of them until the slider moves.
@@ -54,6 +56,7 @@ struct PastGamePage: View {
             let shown = min(Int(step ?? Double(plays.count)), plays.count)
             List {
                 Section {
+                    if let winner = game.winner { WinnerLabel(name: game.name(winner)) }
                     LabeledContent("Players") { Text(verbatim: game.players.joined(separator: ", ")) }
                     LabeledContent("Date") { Text(game.date, format: .dateTime.day().month().year().hour().minute()) }
                     LabeledContent("Length") {
@@ -76,10 +79,16 @@ struct PastGamePage: View {
                         Text("Play \(shown) of \(plays.count)")
                     }
                 }
-                switch game.kind {
-                case .money: MoneyRows(game: game, plays: UInt32(shown))
-                case .resources: ResourceRows(game: game, plays: UInt32(shown))
-                case .detective: CardRows(game: game, plays: UInt32(shown))
+                if game.kind == .detective {
+                    CardRows(game: game, plays: UInt32(shown))
+                } else {
+                    Section {
+                        let board = store.board(index, plays: UInt32(shown))
+                        PlayerCards(
+                            players: game.players, has: board.has, resources: game.kind == .resources,
+                            estate: store.estate(index, plays: UInt32(shown)),
+                            villages: store.villages(index, plays: UInt32(shown)), out: Array(board.out))
+                    }
                 }
                 Section {
                     Button("Edit note", systemImage: "note.text") { nav.sheet = .note(index) }
@@ -89,7 +98,7 @@ struct PastGamePage: View {
                             nav.tab = .game
                         }
                     }
-                    .disabled(store.current != nil)
+                    .disabled(store.current != nil || table.joined != nil)
                     Button("Delete game", systemImage: "trash", role: .destructive) { deleting = true }
                 }
             }
@@ -108,33 +117,47 @@ struct PastGamePage: View {
 
 /// A play, in one or a few lines.
 struct PlayRow: View {
+    @Environment(Store.self) private var store
     let game: GameInfo
     let play: PlayInfo
 
     var body: some View {
         switch play.detail {
-        case .moves(let transfers):
+        case .moves(let transfers): moves(transfers)
+        case .out(let seat, let transfers):
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(transfers.enumerated()), id: \.offset) { _, t in
-                    HStack {
-                        Text(verbatim: "\(game.name(t.from)) → \(game.name(t.to))")
-                        Spacer()
-                        if game.kind == .resources {
-                            Image(systemName: Resource.icons[Int(t.resource)])
-                                .foregroundStyle(Resource.colors[Int(t.resource)])
-                        }
-                        Text(t.amount, format: .number).monospacedDigit().fontWeight(.semibold)
-                    }
+                HStack {
+                    Text(verbatim: game.name(seat)).font(.headline)
+                    Text("Bankrupt").foregroundStyle(.secondary)
                 }
+                moves(transfers)
+            }
+        case .step(let seat, let step):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: game.name(seat))
+                Text(step.past).font(.subheadline).foregroundStyle(.secondary)
+            }
+        case .work(let seat, let place, let work, let amount):
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: "\(game.name(seat)): \(Site.name(place, store.placeNames))")
+                    Text(work.past).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(verbatim: (work.pays ? "+" : "−") + amount.formatted()).monospacedDigit().fontWeight(.semibold)
             }
         case .suggestion(let number, let s):
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\(number). \(game.name(s.asker))").font(.headline)
+                Text(verbatim: game.name(s.asker)).font(.headline)
                 Text(verbatim: [s.suspect, s.weapon, s.room].map(Card.name).joined(separator: ", "))
                 HStack(spacing: 6) {
                     Image(systemName: "eye")
                     if let shower = s.shower {
                         Text(verbatim: game.name(shower) + (s.shown.map { ": " + Card.name($0) } ?? ""))
+                        // Its number in their column.
+                        if let number {
+                            Text(number, format: .number).fontWeight(.semibold).foregroundStyle(.tint)
+                        }
                     } else {
                         Text("Nobody")
                     }
@@ -146,7 +169,22 @@ struct PlayRow: View {
                 Text(verbatim: Card.name(card))
                 Spacer()
                 if let seat { Text(verbatim: game.name(seat)) } else { Text("Hidden") }
-                MarkSquare(mark: mark, numbers: [], size: 28)
+                MarkSquare(mark: mark, numbers: [], width: 28, height: 28)
+            }
+        }
+    }
+
+    private func moves(_ transfers: [Transfer]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(transfers.enumerated()), id: \.offset) { _, t in
+                HStack {
+                    Text(verbatim: "\(game.name(t.from)) → \(game.name(t.to))")
+                    Spacer()
+                    Text(verbatim: Thing.text(
+                        t.resource, t.amount, resources: game.kind == .resources, names: store.placeNames))
+                        .monospacedDigit()
+                        .fontWeight(.semibold)
+                }
             }
         }
     }

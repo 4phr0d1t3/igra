@@ -55,6 +55,16 @@
 	     InfoPlist.strings. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Igra uses Face ID to keep your games private.</string>
+	<!-- The players' iPhones in the same game (Tabletop.swift): how close they
+	     are, and the connection between them. Translated as the one above. -->
+	<key>NSNearbyInteractionUsageDescription</key>
+	<string>Igra uses the distance between iPhones to know which one you bring close.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Igra uses it to connect the iPhones of the players in the same game.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_igra._tcp</string>
+	</array>
 	<!-- Backups: one file, .igra (DataView.swift). -->
 	<key>UTExportedTypeDeclarations</key>
 	<array>

@@ -3,3 +3,7 @@
 
 /* The lock in Settings. */
 "NSFaceIDUsageDescription" = "Igra usa Face ID per mantenere private le tue partite.";
+
+/* The players' iPhones: bringing them close, and connecting them. */
+"NSNearbyInteractionUsageDescription" = "Igra usa la distanza tra gli iPhone per sapere quale avvicini.";
+"NSLocalNetworkUsageDescription" = "Igra la usa per collegare gli iPhone dei giocatori di una partita.";

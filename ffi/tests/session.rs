@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use igra_ffi::{
-    CardMark, GameKind, NewGame, Party, PlayDetail, Shelf, ShelfError, SuggestionInput, Transfer,
+    CardMark, GameKind, NewGame, Party, PlayDetail, Shelf, ShelfError, StepKind, SuggestionInput,
+    Transfer, WorkKind,
 };
 
 const NOW: i64 = 1_798_000_000;
@@ -27,6 +28,8 @@ fn new(kind: GameKind, players: &[&str], hand: &[u8]) -> NewGame {
         players: players.iter().map(|p| (*p).to_owned()).collect(),
         start: 1500,
         hand: hand.to_vec(),
+        extra: vec![],
+        board: false,
     }
 }
 
@@ -80,7 +83,7 @@ fn a_game_with_money() {
     assert_eq!(has(None), [[1300], [1700], [1500]]);
 
     shelf.set_note(game, "Good one".to_owned()).unwrap();
-    shelf.finish_game(game, NOW + 3600).unwrap();
+    shelf.finish_game(game, Some(1), NOW + 3600).unwrap();
     assert_eq!(shelf.undo(game), Err(ShelfError::Finished));
 
     let info = again(&dir).games().remove(0);
@@ -90,13 +93,198 @@ fn a_game_with_money() {
     );
     assert_eq!(info.players, ["Me", "Ana", "Luis"]);
     assert_eq!((info.finished, info.length), (true, 3600));
+    assert_eq!(info.winner, Some(1));
 
     shelf.resume_game(game).unwrap();
+    assert_eq!(shelf.games()[0].winner, None);
     assert!(shelf.undo(game).unwrap());
     assert!(!shelf.undo(game).unwrap());
     shelf.delete_game(game).unwrap();
     assert_eq!(shelf.games().len(), 0);
     assert!(!dir.join(format!("plays-{game}.igr")).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_game_on_the_board() {
+    let (dir, shelf) = open("board");
+    let game = NewGame {
+        board: true,
+        ..new(GameKind::Money, &["Me", "Ana"], &[])
+    };
+    let game = shelf.add_game(game, NOW).unwrap();
+    assert!(shelf.games()[0].board);
+    let estate = || shelf.estate(game, None).unwrap().unwrap();
+    let money = || shelf.board(game, None).unwrap().has.concat();
+    let buy = |to: u8, place: u8, amount: u32| {
+        let deal = vec![
+            go(seat(to), Party::Bank, 0, amount),
+            go(Party::Bank, seat(to), 1 + place, 1),
+        ];
+        shelf.transfer(game, deal, NOW)
+    };
+    buy(0, 0, 60).unwrap();
+    buy(0, 1, 45).unwrap();
+    assert_eq!(buy(1, 1, 60), Err(ShelfError::NotEnough));
+    assert_eq!(money(), [1395, 1500]);
+    let deed = estate().deeds.remove(1);
+    assert_eq!((deed.owner, deed.rent), (Some(0), 8));
+    assert_eq!(deed.can, [WorkKind::Build, WorkKind::Mortgage]);
+
+    shelf.work(game, 1, WorkKind::Build, NOW).unwrap();
+    assert_eq!((estate().deeds[1].rent, money()[0]), (20, 1345));
+    assert_eq!(
+        shelf.work(game, 0, WorkKind::Mortgage, NOW),
+        Err(ShelfError::NotAllowed)
+    );
+    let sell = vec![go(seat(0), seat(1), 1, 1)];
+    assert_eq!(shelf.transfer(game, sell, NOW), Err(ShelfError::NotAllowed));
+    assert_eq!(
+        shelf.plays(game).unwrap()[2].detail,
+        PlayDetail::Work {
+            seat: 0,
+            place: 1,
+            work: WorkKind::Build,
+            amount: 50
+        }
+    );
+    // The house and what it cost, together.
+    shelf.undo(game).unwrap();
+    assert_eq!((estate().deeds[1].level, money()[0]), (0, 1395));
+
+    shelf.work(game, 0, WorkKind::Mortgage, NOW).unwrap();
+    shelf
+        .transfer(game, vec![go(Party::Bank, seat(1), 29, 1)], NOW)
+        .unwrap();
+    // A place and money for the card.
+    let trade = vec![
+        go(seat(0), seat(1), 1, 1),
+        go(seat(0), seat(1), 0, 10),
+        go(seat(1), seat(0), 29, 1),
+    ];
+    shelf.transfer(game, trade, NOW).unwrap();
+    let e = estate();
+    assert_eq!((e.deeds[0].owner, e.deeds[0].mortgaged), (Some(1), true));
+    assert_eq!(e.jail, [1, 0]);
+    assert_eq!(money(), [1415, 1510]);
+    let before = shelf.estate(game, Some(0)).unwrap().unwrap();
+    assert!(before.deeds.iter().all(|d| d.owner.is_none()));
+
+    shelf.name_place(0, " First street ".to_owned()).unwrap();
+    shelf.name_place(0, "Main street".to_owned()).unwrap();
+    shelf.name_place(3, "Third".to_owned()).unwrap();
+    shelf.name_place(3, String::new()).unwrap();
+    let saved = shelf.backup().unwrap();
+    shelf.restore(saved).unwrap();
+    let names = again(&dir).place_names();
+    assert_eq!((names[0].as_str(), names[3].as_str()), ("Main street", ""));
+    assert_eq!(estate(), e);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn bankruptcy() {
+    let (dir, shelf) = open("bankrupt");
+    let game = NewGame {
+        board: true,
+        ..new(GameKind::Money, &["Me", "Ana", "Luis"], &[])
+    };
+    let game = shelf.add_game(game, NOW).unwrap();
+    // Ana has the two of a color, with three buildings, and a card.
+    let buy = vec![
+        go(seat(1), Party::Bank, 0, 120),
+        go(Party::Bank, seat(1), 1, 1),
+        go(Party::Bank, seat(1), 2, 1),
+        go(Party::Bank, seat(1), 29, 1),
+    ];
+    shelf.transfer(game, buy, NOW).unwrap();
+    for place in [0, 1, 0] {
+        shelf.work(game, place, WorkKind::Build, NOW).unwrap();
+    }
+    shelf.bankrupt(game, 1, seat(2), NOW).unwrap();
+    // 1500 - 120 - 150, and 75 back for the houses.
+    let board = shelf.board(game, None).unwrap();
+    assert_eq!(board.has, [[1500], [0], [1500 + 1305]]);
+    assert_eq!(board.out, [1]);
+    let e = shelf.estate(game, None).unwrap().unwrap();
+    assert!(
+        e.deeds[..2]
+            .iter()
+            .all(|d| d.owner == Some(2) && d.level == 0)
+    );
+    assert_eq!(e.jail, [0, 0, 1]);
+    let plays = shelf.plays(game).unwrap();
+    assert_eq!(plays.len(), 5);
+    assert!(matches!(
+        plays[4].detail,
+        PlayDetail::Out { seat: 1, ref transfers } if transfers.len() == 7
+    ));
+
+    let pay = vec![go(seat(0), seat(1), 0, 1)];
+    assert_eq!(shelf.transfer(game, pay, NOW), Err(ShelfError::NotAllowed));
+    assert_eq!(
+        shelf.bankrupt(game, 1, Party::Bank, NOW),
+        Err(ShelfError::NotAllowed)
+    );
+    shelf.bankrupt(game, 2, Party::Bank, NOW).unwrap();
+    assert_eq!(
+        shelf.bankrupt(game, 0, Party::Bank, NOW),
+        Err(ShelfError::NotAllowed),
+        "the one left won"
+    );
+    let e = shelf.estate(game, None).unwrap().unwrap();
+    assert!(e.deeds.iter().all(|d| d.owner.is_none()));
+    shelf.undo(game).unwrap();
+    shelf.undo(game).unwrap();
+    assert_eq!(shelf.estate(game, None).unwrap().unwrap().deeds[0].level, 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn building_with_resources() {
+    let (dir, shelf) = open("villages");
+    let game = NewGame {
+        board: true,
+        ..new(GameKind::Resources, &["Me", "Ana"], &[])
+    };
+    let game = shelf.add_game(game, NOW).unwrap();
+    assert_eq!(shelf.estate(game, None).unwrap(), None);
+    let of = |s: usize| shelf.villages(game, None).unwrap().unwrap().remove(s);
+    assert_eq!((of(1).points, of(1).roads), (2, 2));
+    assert_eq!(
+        shelf.step(game, 1, StepKind::City, NOW),
+        Err(ShelfError::NotEnough)
+    );
+    let got = vec![
+        go(Party::Bank, seat(1), 3, 3),
+        go(Party::Bank, seat(1), 4, 4),
+        go(Party::Bank, seat(1), 2, 1),
+    ];
+    shelf.transfer(game, got, NOW).unwrap();
+    shelf.step(game, 1, StepKind::City, NOW).unwrap();
+    shelf.step(game, 1, StepKind::Card, NOW).unwrap();
+    assert_eq!(shelf.board(game, None).unwrap().has[1], [0; 5]);
+    shelf.step(game, 1, StepKind::Point, NOW).unwrap();
+    shelf.step(game, 1, StepKind::LongestRoad, NOW).unwrap();
+    assert_eq!(of(1).points, 6);
+    assert_eq!(
+        shelf.step(game, 1, StepKind::Play, NOW),
+        Err(ShelfError::NotAllowed)
+    );
+    let plays = shelf.plays(game).unwrap();
+    assert_eq!(plays.len(), 5);
+    assert_eq!(
+        plays[1].detail,
+        PlayDetail::Step {
+            seat: 1,
+            step: StepKind::City
+        }
+    );
+    for _ in 0..4 {
+        shelf.undo(game).unwrap();
+    }
+    assert_eq!(shelf.board(game, None).unwrap().has[1], [0, 0, 1, 3, 4]);
+    assert_eq!(of(1).points, 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -167,7 +355,7 @@ fn a_detectives_game() {
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[14][2].mark, CardMark::Yes);
     assert_eq!(sheet.squares[14][2].numbers.len(), 0);
-    assert_eq!(sheet.hidden[14], CardMark::No);
+    assert_eq!(sheet.hidden[14].mark, CardMark::No);
     assert!(!sheet.conflict);
 
     // As it was after the first play.
@@ -176,12 +364,55 @@ fn a_detectives_game() {
     let plays = shelf.plays(game).unwrap();
     assert!(matches!(
         plays[1].detail,
-        PlayDetail::Suggestion { number: 2, .. }
+        PlayDetail::Suggestion { number: None, .. }
     ));
     assert!(matches!(
         plays[2].detail,
         PlayDetail::Mark { seat: Some(2), .. }
     ));
+
+    // Numbers go by player: Ana's first one is a 1 too.
+    ask(2, 3, 9, 15, Some(1), None).unwrap();
+    ask(1, 4, 10, 16, Some(2), None).unwrap();
+    let sheet = shelf.sheet(game, None).unwrap();
+    assert_eq!(sheet.squares[3][1].numbers, [1]);
+    assert_eq!(sheet.squares[4][2].numbers, [2]);
+
+    // Touching a square again and again is one play, or none.
+    let count = || shelf.plays(game).unwrap().len();
+    let mark = |mark| {
+        shelf.mark(game, Some(1), 20, mark, NOW).unwrap();
+        let square = shelf.sheet(game, None).unwrap().squares[20].remove(1);
+        (square.mark, square.own, count())
+    };
+    assert_eq!(count(), 5);
+    assert_eq!(mark(CardMark::Yes), (CardMark::Yes, true, 6));
+    assert_eq!(mark(CardMark::No), (CardMark::No, true, 6));
+    assert_eq!(mark(CardMark::Unknown), (CardMark::Unknown, false, 5));
+    let known = shelf.sheet(game, None).unwrap().squares[14].remove(2);
+    assert_eq!((known.mark, known.own), (CardMark::Yes, false));
+
+    // Four players: two of them have one card more.
+    shelf.finish_game(game, None, NOW).unwrap();
+    let four = |extra: &[u8]| {
+        let game = NewGame {
+            extra: extra.to_vec(),
+            ..new(
+                GameKind::Detective,
+                &["Me", "Ana", "Luis", "Eva"],
+                &[0, 1, 6, 7],
+            )
+        };
+        shelf.add_game(game, NOW)
+    };
+    assert_eq!(four(&[1]), Err(ShelfError::InvalidHand));
+    assert_eq!(four(&[1, 4]), Err(ShelfError::NotFound));
+    let game = four(&[1, 3]).unwrap();
+    for card in [2, 3, 8, 9] {
+        shelf.mark(game, Some(2), card, CardMark::Yes, NOW).unwrap();
+    }
+    let sheet = shelf.sheet(game, None).unwrap();
+    assert_eq!(sheet.squares[20][2].mark, CardMark::No);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -197,7 +428,7 @@ fn back_up_and_restore() {
     let saved = shelf.backup().unwrap();
 
     pay().unwrap();
-    shelf.finish_game(game, NOW).unwrap();
+    shelf.finish_game(game, None, NOW).unwrap();
     shelf
         .add_game(new(GameKind::Money, &["Me", "Eva"], &[]), NOW)
         .unwrap();

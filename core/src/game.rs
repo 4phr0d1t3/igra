@@ -6,8 +6,13 @@
 //! |--------|----------|--------------------------------------------------|
 //! | 0      | flags    | u8: 1 used, 2 finished                           |
 //! | 1      | kind     | u8: 0 money, 1 resources, 2 detective            |
+//! | 2      | board    | u8: 1 with the classic board (money), or with    |
+//! |        |          | what each one builds (resources)                 |
+//! | 3      | winner   | u8: their seat and 1 more; 0 nobody              |
 //! | 4..8   | name     | u32: id of its text                              |
-//! | 8..12  | hand     | u32: the user's cards, one bit each (detective)  |
+//! | 8..11  | hand     | u24: the user's cards, one bit each (detective)  |
+//! | 11     | extra    | u8: the seats with one card more, one bit each;  |
+//! |        |          | 0 if it is not known (detective)                 |
 //! | 12..20 | started  | i64: Unix time                                   |
 //! | 20..24 | length   | u32: seconds it lasted, 0 until it is finished   |
 //! | 24..28 | note     | u32: id of its text, 0 none                      |
@@ -61,12 +66,33 @@ impl Kind {
 pub struct Game {
     pub kind: Kind,
     pub name: u32,
+    /// The user's cards, one bit each: 24 at most.
     pub hand: u32,
+    /// The seats that were dealt one card more than the rest, one bit each.
+    pub extra: u8,
     pub started: i64,
     pub finished: bool,
     pub length: u32,
     pub note: u32,
     pub start: u32,
+    /// With the places of the classic board, or with what each one builds.
+    pub board: bool,
+    /// The seat of who won, once finished.
+    pub winner: Option<u8>,
+}
+
+impl Game {
+    /// The places of the classic board (`estate`).
+    #[must_use]
+    pub fn has_places(&self) -> bool {
+        self.board && self.kind == Kind::Money
+    }
+
+    /// What each one builds with their resources (`village`).
+    #[must_use]
+    pub fn has_villages(&self) -> bool {
+        self.board && self.kind == Kind::Resources
+    }
 }
 
 impl Slot for Game {
@@ -77,8 +103,11 @@ impl Slot for Game {
         let mut b = [0; 32];
         b[0] = USED | if self.finished { FINISHED } else { 0 };
         b[1] = self.kind as u8;
+        b[2] = u8::from(self.board);
+        b[3] = self.winner.map_or(0, |seat| seat + 1);
         put(&mut b, 4, self.name.to_le_bytes());
         put(&mut b, 8, self.hand.to_le_bytes());
+        b[11] = self.extra;
         put(&mut b, 12, self.started.to_le_bytes());
         put(&mut b, 20, self.length.to_le_bytes());
         put(&mut b, 24, self.note.to_le_bytes());
@@ -87,6 +116,9 @@ impl Slot for Game {
     }
 
     fn from_bytes(b: &[u8; 32]) -> io::Result<Self> {
+        if usize::from(b[3]) > MAX_PLAYERS {
+            return Err(invalid("an unknown winner"));
+        }
         Ok(Self {
             kind: match b[1] {
                 0 => Kind::Money,
@@ -95,12 +127,15 @@ impl Slot for Game {
                 _ => return Err(invalid("unknown kind of game")),
             },
             name: u32::from_le_bytes(field(b, 4)),
-            hand: u32::from_le_bytes(field(b, 8)),
+            hand: u32::from_le_bytes([b[8], b[9], b[10], 0]),
+            extra: b[11],
             started: i64::from_le_bytes(field(b, 12)),
             finished: b[0] & FINISHED != 0,
             length: u32::from_le_bytes(field(b, 20)),
             note: u32::from_le_bytes(field(b, 24)),
             start: u32::from_le_bytes(field(b, 28)),
+            board: b[2] != 0,
+            winner: b[3].checked_sub(1),
         })
     }
 }
@@ -148,11 +183,14 @@ mod tests {
                 kind,
                 name: 3,
                 hand: 0x001F_0003,
+                extra: 0b1010,
                 started: 1_798_000_000,
                 finished: kind == Kind::Money,
                 length: 5400,
                 note: 9,
                 start: 1500,
+                board: kind == Kind::Money,
+                winner: (kind == Kind::Resources).then_some(0),
             };
             assert_eq!(Game::from_bytes(&game.to_bytes()).unwrap(), game);
         }

@@ -6,6 +6,7 @@
 //! The Swift side is generated from this crate.
 
 mod backup;
+mod board;
 mod detective;
 mod error;
 mod model;
@@ -13,11 +14,13 @@ mod plays;
 mod preferences;
 mod purses;
 mod shelf;
+mod villages;
 
 pub use error::ShelfError;
 pub use model::{
-    Board, CardMark, CardSheet, GameInfo, GameKind, NewGame, Party, PlayDetail, PlayInfo, Square,
-    SuggestionInput, Transfer,
+    Board, CardMark, CardSheet, DeedInfo, EstateInfo, GameInfo, GameKind, NewGame, Party,
+    PlaceInfo, PlayDetail, PlayInfo, Square, StepKind, SuggestionInput, Transfer, VillageInfo,
+    WorkKind,
 };
 pub use shelf::Shelf;
 

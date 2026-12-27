@@ -1,0 +1,3 @@
+[bindings.swift]
+# What the iPhones tell each other is made of these.
+generate_codable_conformance = true

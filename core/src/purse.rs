@@ -25,6 +25,8 @@ pub enum Refused {
     NotEnough,
     /// More than can be counted.
     TooMuch,
+    /// The rules of the board say no.
+    NotAllowed,
 }
 
 impl Purses {

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use igra_core::cards::CARDS;
 use igra_core::game::MAX_PLAYERS;
 use igra_core::texts::NO_TEXT;
-use igra_core::{Game, Kind, Play, Player, Settings, Table, Texts};
+use igra_core::{Game, Kind, PlaceName, Play, Player, Settings, Table, Texts};
 
 use crate::error::{Result, ShelfError};
 use crate::model::{GameInfo, NewGame};
@@ -24,6 +24,7 @@ pub(crate) struct State {
     pub(crate) texts: Texts,
     pub(crate) games: Table<Game>,
     pub(crate) players: Table<Player>,
+    pub(crate) places: Table<PlaceName>,
     pub(crate) settings: Settings,
     /// The plays of the last game asked for, and which one it is.
     plays: Option<(u32, Table<Play>)>,
@@ -60,6 +61,8 @@ impl Shelf {
                 finished: g.finished,
                 length: g.length,
                 note: s.texts.get(g.note).to_owned(),
+                board: g.board,
+                winner: g.winner,
             })
             .collect()
     }
@@ -83,10 +86,11 @@ impl Shelf {
         if name.is_empty() || players.iter().any(|p| p.is_empty()) {
             return Err(ShelfError::EmptyName);
         }
-        let hand = if kind == Kind::Detective {
-            hand(&game.hand, count)?
+        let (hand, extra) = if kind == Kind::Detective {
+            let hand = hand(&game.hand, count)?;
+            (hand, extra(&game.extra, hand, count)?)
         } else {
-            0
+            (0, 0)
         };
 
         let texts: Vec<&str> = std::iter::once(name).chain(players).collect();
@@ -109,27 +113,35 @@ impl Shelf {
             kind,
             name: ids[0],
             hand,
+            extra,
             started: now,
             finished: false,
             length: 0,
             note: NO_TEXT,
             start: if kind == Kind::Money { game.start } else { 0 },
+            board: kind != Kind::Detective && game.board,
+            winner: None,
         })?;
         Ok(index)
     }
 
-    /// Ends a game at `now`: it can only be seen from here on.
+    /// Ends a game at `now`, with who won if anybody did: it can only be
+    /// seen from here on.
     ///
     /// # Errors
     /// `NotFound`, `Finished`, or I/O failures.
-    pub fn finish_game(&self, game: u32, now: i64) -> Result<()> {
+    pub fn finish_game(&self, game: u32, winner: Option<u8>, now: i64) -> Result<()> {
         let mut s = self.lock();
         let old = s.going_on(game)?;
+        if winner.is_some_and(|w| usize::from(w) >= s.player_count(game)) {
+            return Err(ShelfError::NotFound);
+        }
         let length = now.saturating_sub(old.started).max(0);
         s.games.set(
             game,
             Game {
                 finished: true,
+                winner,
                 length: u32::try_from(length).unwrap_or(u32::MAX),
                 ..old
             },
@@ -149,6 +161,7 @@ impl Shelf {
             game,
             Game {
                 finished: false,
+                winner: None,
                 length: 0,
                 ..old
             },
@@ -207,6 +220,7 @@ impl State {
             texts: Texts::open(dir.join("texts.igr"))?,
             games: Table::open(dir.join("games.igr"))?,
             players: Table::open(dir.join("players.igr"))?,
+            places: Table::open(dir.join("places.igr"))?,
             settings: Settings::open(dir.join("settings.igr"))?,
             plays: None,
             dir: dir.to_owned(),
@@ -286,4 +300,24 @@ fn hand(cards: &[u8], players: usize) -> Result<u32> {
         return Err(ShelfError::InvalidHand);
     }
     Ok(hand)
+}
+
+/// The seats with one card more, one bit each, the user's told by their
+/// hand. 0 if it is not known, or if everyone has the same.
+fn extra(others: &[u8], hand: u32, players: usize) -> Result<u8> {
+    if others.is_empty() {
+        return Ok(0);
+    }
+    let dealt = CARDS - 3;
+    let mut extra = u8::from(hand.count_ones() as usize > dealt / players);
+    for &seat in others {
+        if seat == 0 || usize::from(seat) >= players {
+            return Err(ShelfError::NotFound);
+        }
+        extra |= 1 << seat;
+    }
+    if extra.count_ones() as usize != dealt % players {
+        return Err(ShelfError::InvalidHand);
+    }
+    Ok(extra)
 }

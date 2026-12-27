@@ -13,6 +13,8 @@ final class Store {
     /// Goes up with every change. What a screen shows of a game is read when
     /// it is drawn, after this: so it is drawn again when something changes.
     private var changes = 0
+    /// Told after every change: the other iPhones see it too (`Tabletop`).
+    @ObservationIgnored var onChange: (() -> Void)?
 
     /// The app's color: 0 the system's, `n` the list's `n - 1`, 255 the
     /// user's own.
@@ -25,8 +27,7 @@ final class Store {
 
     @ObservationIgnored private let shelf: Shelf
 
-    init() throws {
-        let dir = URL.applicationSupportDirectory.appending(path: "Igra", directoryHint: .isDirectory)
+    init(dir: URL = .applicationSupportDirectory.appending(path: "Igra", directoryHint: .isDirectory)) throws {
         shelf = try Shelf.open(dir: dir.path(percentEncoded: false))
         reload()
         readPreferences()
@@ -37,6 +38,7 @@ final class Store {
     private func reload() {
         games = shelf.games()
         changes += 1
+        onChange?()
     }
 
     /// `empty` if it cannot be read: a game deleted while its page is open.
@@ -59,7 +61,31 @@ final class Store {
 
     /// What each player has after the first `plays`, or now.
     func board(_ game: UInt32, plays: UInt32? = nil) -> Board {
-        read(Board(has: [])) { try $0.board(game: game, plays: plays) }
+        read(Board(has: [], out: Data())) { try $0.board(game: game, plays: plays) }
+    }
+
+    /// The places of the classic board, as printed on it.
+    @ObservationIgnored private(set) lazy var places: [PlaceInfo] = shelf.places()
+
+    /// What the user calls them; empty for those without a name.
+    var placeNames: [String] {
+        _ = changes
+        return shelf.placeNames()
+    }
+
+    /// Whose each place is; nil in a game without the board.
+    func estate(_ game: UInt32, plays: UInt32? = nil) -> EstateInfo? {
+        read(nil) { try $0.estate(game: game, plays: plays) }
+    }
+
+    /// What each thing built costs, as `StepKind.paid`.
+    @ObservationIgnored private(set) lazy var costs: [[UInt32]] = shelf.costs()
+    /// The points that win.
+    @ObservationIgnored private(set) lazy var goal: UInt8 = shelf.goal()
+
+    /// What each player has built; nil in a game that does not keep it.
+    func villages(_ game: UInt32, plays: UInt32? = nil) -> [VillageInfo]? {
+        read(nil) { try $0.villages(game: game, plays: plays) }
     }
 
     func sheet(_ game: UInt32, plays: UInt32? = nil) -> CardSheet? {
@@ -74,7 +100,8 @@ final class Store {
         run { _ = try $0.addGame(game: game, now: now) }
     }
 
-    func finish(_ game: UInt32) { run { try $0.finishGame(game: game, now: now) } }
+    /// Without a winner if nobody won.
+    func finish(_ game: UInt32, winner: UInt8?) { run { try $0.finishGame(game: game, winner: winner, now: now) } }
     func resume(_ game: UInt32) -> Bool { run { try $0.resumeGame(game: game) } }
     func delete(_ game: UInt32) { run { try $0.deleteGame(game: game) } }
     func undo(_ game: UInt32) { run { _ = try $0.undo(game: game) } }
@@ -85,6 +112,45 @@ final class Store {
 
     func transfer(_ transfers: [Transfer], in game: UInt32) -> Bool {
         run { try $0.transfer(game: game, transfers: transfers, now: now) }
+    }
+
+    /// As `transfer`, for what players propose: how it went is told to them,
+    /// not said here.
+    func make(_ transfers: [Transfer], in game: UInt32) -> Outcome {
+        attempt { try $0.transfer(game: game, transfers: transfers, now: now) }
+    }
+
+    /// Builds, mortgages and the like, with its payment.
+    func work(_ work: WorkKind, on place: UInt8, in game: UInt32) -> Outcome {
+        attempt { try $0.work(game: game, place: place, work: work, now: now) }
+    }
+
+    /// Builds with resources, with its cost.
+    func step(_ step: StepKind, by seat: UInt8, in game: UInt32) -> Outcome {
+        attempt { try $0.step(game: game, seat: seat, step: step, now: now) }
+    }
+
+    /// Leaves all a player had to another one, or to the bank.
+    func bankrupt(_ seat: UInt8, to: Party, in game: UInt32) -> Outcome {
+        attempt { try $0.bankrupt(game: game, seat: seat, to: to, now: now) }
+    }
+
+    func namePlace(_ place: UInt8, _ name: String) {
+        run { try $0.namePlace(place: place, name: name) }
+    }
+
+    private func attempt(_ change: (Shelf) throws -> Void) -> Outcome {
+        defer { reload() }
+        do {
+            try change(shelf)
+            return .done
+        } catch ShelfError.NotEnough {
+            return .notEnough
+        } catch ShelfError.NotAllowed {
+            return .notAllowed
+        } catch {
+            return .lost
+        }
     }
 
     func suggest(_ input: SuggestionInput, in game: UInt32) -> Bool {
@@ -177,6 +243,7 @@ final class Store {
         case .Players: String(localized: "That game needs another number of players.")
         case .GameGoingOn: String(localized: "Finish the current game first.")
         case .NotEnough: String(localized: "There is not enough to pay that.")
+        case .NotAllowed: String(localized: "The rules of the board don't allow that.")
         case .InvalidHand: String(localized: "Check how many cards you marked as yours.")
         case .InvalidBackup: String(localized: "This is not an Igra backup, or it is from a newer version.")
         case .Io(let message): message

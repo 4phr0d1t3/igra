@@ -46,6 +46,9 @@ struct NewGameForm: View {
     @State private var players = [Entry(), Entry(), Entry()]
     @State private var start: UInt32 = 1500
     @State private var hand: Set<UInt8> = []
+    /// The others with one card more than the rest, when 18 does not divide
+    /// evenly.
+    @State private var extra: Set<UUID> = []
 
     /// How many cards a player can get: 18 dealt as evenly as they go.
     private var fits: ClosedRange<Int> {
@@ -53,10 +56,23 @@ struct NewGameForm: View {
         return (18 / n)...((18 + n - 1) / n)
     }
 
+    /// How many of the others got one card more, once the user's hand is in.
+    private var extras: Int {
+        guard kind == .detective, fits.contains(hand.count) else { return 0 }
+        let more = 18 % players.count
+        return hand.count > fits.lowerBound ? more - 1 : more
+    }
+
+    /// Their seats, those still there.
+    private var extraSeats: [UInt8] {
+        extras == 0 ? [] : players.indices.dropFirst().filter { extra.contains(players[$0].id) }.map { UInt8($0) }
+    }
+
     private var ready: Bool {
         (kind.fewest...kind.most).contains(players.count)
             && players.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
             && (kind != .detective || fits.contains(hand.count))
+            && (extraSeats.isEmpty || extraSeats.count == extras)
     }
 
     var body: some View {
@@ -64,7 +80,7 @@ struct NewGameForm: View {
             Section {
                 Picker("Kind of game", selection: $kind) {
                     ForEach(GameKind.all, id: \.self) { kind in
-                        Label { Text(kind.title) } icon: { Image(systemName: kind.icon) }.tag(kind)
+                        Label { Text(kind.title) } icon: { kind.icon }.tag(kind)
                     }
                 }
                 TextField("Name", text: $name, prompt: Text(kind.title))
@@ -112,6 +128,23 @@ struct NewGameForm: View {
                         if group.cards == Card.rooms { Text("Turn on the cards in your hand.") }
                     }
                 }
+                if extras > 0 {
+                    Section {
+                        ForEach(players.dropFirst()) { player in
+                            Toggle(isOn: Binding(
+                                get: { extra.contains(player.id) },
+                                set: { if $0 { extra.insert(player.id) } else { extra.remove(player.id) } })
+                            ) {
+                                if player.name.isEmpty { Text("Player") } else { Text(verbatim: player.name) }
+                            }
+                            .disabled(!extra.contains(player.id) && extraSeats.count >= extras)
+                        }
+                    } header: {
+                        Text("Who has one card more")
+                    } footer: {
+                        Text("Choose \(extras). If you don't know, leave them off.")
+                    }
+                }
             }
         }
         .onAppear(perform: remember)
@@ -127,7 +160,9 @@ struct NewGameForm: View {
                 name: named.isEmpty ? String(localized: kind.title) : named,
                 players: players.map(\.name),
                 start: start,
-                hand: Data(hand.sorted()))
+                hand: Data(hand.sorted()),
+                extra: Data(extraSeats),
+                board: kind != .detective)
             if store.add(game) { dismiss() }
         }
     }
@@ -177,7 +212,8 @@ struct TransferForm: View {
                     side("To", $to, game)
                     Button("Swap", systemImage: "arrow.up.arrow.down") { (from, to) = (to, from) }
                 }
-                if game.kind == .money {
+                if let estate = store.estate(index) { what(estate) }
+                if game.kind == .money && resource == 0 {
                     Section {
                         TextField("Amount", value: $amount, format: .number)
                             .keyboardType(.numberPad)
@@ -185,7 +221,7 @@ struct TransferForm: View {
                             .monospacedDigit()
                             .focused($typing)
                     }
-                } else {
+                } else if game.kind == .resources {
                     Section {
                         ResourcePicker(resource: $resource)
                         Stepper(value: Binding(get: { amount ?? 1 }, set: { amount = $0 }), in: 1...99) {
@@ -205,6 +241,8 @@ struct TransferForm: View {
             }
         }
         .onAppear { typing = store.game(index)?.kind == .money }
+        // What the other side had is not this one's.
+        .onChange(of: from) { if store.game(index)?.kind == .money { resource = 0 } }
         .navigationTitle("New transfer")
         .formButtons(save: "Save", ready: !transfers.isEmpty) {
             if store.transfer(transfers, in: index) { dismiss() }
@@ -219,9 +257,29 @@ struct TransferForm: View {
         }
     }
 
+    /// Money, or something of the board that the side who gives has.
+    @ViewBuilder
+    private func what(_ estate: EstateInfo) -> some View {
+        let owner: UInt8? = if case .seat(let seat) = from { seat } else { nil }
+        let places = from == .everyone ? [] : estate.places(of: owner).filter { !estate.deeds[Int($0)].built }
+        let cards = from == .everyone ? 0 : owner.map(estate.cards) ?? estate.cardsLeft
+        Section {
+            Picker("What", selection: $resource) {
+                Text("Money").tag(UInt8(0))
+                ForEach(places, id: \.self) { Text(verbatim: Site.name($0, store.placeNames)).tag(Thing.place($0)) }
+                if cards > 0 { Text("Get out of jail card").tag(Thing.jail) }
+            }
+        }
+    }
+
     /// What is written, as moves; none while it is not one.
     private var transfers: [Transfer] {
         guard let game = store.game(index), from != to else { return [] }
+        if game.kind == .money && resource > 0 {
+            // One thing, so between two.
+            let pairs = pairs(game)
+            return pairs.count == 1 ? [Transfer(from: pairs[0].0, to: pairs[0].1, resource: resource, amount: 1)] : []
+        }
         let amount = amount ?? (game.kind == .resources ? 1 : 0)
         guard amount > 0 else { return [] }
         var moves = pairs(game).map { Transfer(from: $0, to: $1, resource: resource, amount: amount) }
@@ -232,11 +290,12 @@ struct TransferForm: View {
     }
 
     private func pairs(_ game: GameInfo) -> [(Party, Party)] {
+        let out = store.board(index).out
         func parties(_ side: Side, but other: Side) -> [Party] {
             switch side {
             case .bank: [.bank]
             case .seat(let seat): [.player(seat: seat)]
-            case .everyone: game.seats.filter { Side.seat($0) != other }.map { .player(seat: $0) }
+            case .everyone: game.seats.filter { Side.seat($0) != other && !out.contains($0) }.map { .player(seat: $0) }
             }
         }
         let givers = parties(from, but: to)
@@ -247,6 +306,7 @@ struct TransferForm: View {
 
 /// The five resources, as round buttons.
 struct ResourcePicker: View {
+    @Environment(Store.self) private var store
     @Binding var resource: UInt8
 
     var body: some View {
@@ -256,10 +316,18 @@ struct ResourcePicker: View {
                 Button {
                     resource = UInt8(i)
                 } label: {
-                    Glyph(name: Resource.icons[i], size: 48)
-                        .foregroundStyle(picked ? Color.white : Resource.colors[i])
-                        .frame(width: 48, height: 48)
-                        .background(picked ? Resource.colors[i] : Color(uiColor: .tertiarySystemFill), in: Circle())
+                    VStack(spacing: 4) {
+                        Text(verbatim: Resource.icons[i])
+                            .font(.title2)
+                            .frame(width: 48, height: 48)
+                            .background(picked ? store.accent.opacity(0.25) : Color(uiColor: .tertiarySystemFill), in: Circle())
+                            .overlay { if picked { Circle().strokeBorder(store.accent, lineWidth: 2) } }
+                        Text(Resource.names[i])
+                            .font(.caption2)
+                            .foregroundStyle(picked ? store.accent : Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)

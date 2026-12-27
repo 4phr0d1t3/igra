@@ -25,6 +25,8 @@ pub enum ShelfError {
     NotEnough,
     /// More than can be counted.
     TooMuch,
+    /// The rules of the board say no: a color with houses, for one.
+    NotAllowed,
     /// A suggestion that cannot happen.
     InvalidSuggestion,
     /// The user's cards are more or fewer than a player can get.
@@ -45,6 +47,7 @@ impl std::fmt::Display for ShelfError {
             Self::NothingToMove => "nothing to move",
             Self::NotEnough => "not enough to give",
             Self::TooMuch => "too much to count",
+            Self::NotAllowed => "not allowed by the board's rules",
             Self::InvalidSuggestion => "a suggestion that cannot be",
             Self::InvalidHand => "not a number of cards a player can have",
             Self::InvalidBackup => "not an Igra backup",
@@ -73,6 +76,7 @@ impl From<Refused> for ShelfError {
             Refused::Unknown => Self::NotFound,
             Refused::NotEnough => Self::NotEnough,
             Refused::TooMuch => Self::TooMuch,
+            Refused::NotAllowed => Self::NotAllowed,
         }
     }
 }

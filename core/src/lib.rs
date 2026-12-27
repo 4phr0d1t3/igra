@@ -8,18 +8,24 @@
 
 pub mod backup;
 pub mod cards;
+pub mod estate;
 pub mod game;
+pub mod place;
 pub mod play;
 pub mod purse;
 pub mod settings;
 mod store;
 pub mod table;
 pub mod texts;
+pub mod village;
 
 pub use cards::{Mark, Sheet, Suggestion};
+pub use estate::Estate;
 pub use game::{Game, Kind, Player};
+pub use place::PlaceName;
 pub use play::{Move, Play};
 pub use purse::Purses;
 pub use settings::Settings;
 pub use table::{Slot, Table};
 pub use texts::Texts;
+pub use village::Villages;

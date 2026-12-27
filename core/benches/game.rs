@@ -58,7 +58,7 @@ fn sheet(c: &mut Criterion) {
         })
         .collect();
     c.bench_function("deduce a sheet from 60 suggestions", |b| {
-        b.iter(|| Sheet::new(6, 0b111, black_box(&said), &[]));
+        b.iter(|| Sheet::new(6, 0b111, 0, black_box(&said), &[]));
     });
 }
 

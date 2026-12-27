@@ -1,6 +1,7 @@
 //! Games of deducing three hidden cards: the sheet, and what goes on it.
 
 use igra_core::cards::{CARDS, HIDDEN};
+use igra_core::game::MAX_PLAYERS;
 use igra_core::play::Action;
 use igra_core::{Game, Kind, Mark, Play, Sheet, Suggestion};
 
@@ -20,12 +21,21 @@ impl Shelf {
         detective(g)?;
         let players = s.player_count(game);
         let (said, by_hand) = s.written(game, plays)?;
-        let sheet = Sheet::new(players, g.hand, &said, &by_hand);
+        let sheet = Sheet::new(players, g.hand, g.extra, &said, &by_hand);
 
-        let open: Vec<(u32, Suggestion)> = (1u32..)
+        let open: Vec<(u32, Suggestion)> = numbers(&said)
+            .into_iter()
             .zip(said)
+            .filter_map(|(number, s)| Some((number?, s)))
             .filter(|(_, s)| sheet.is_open(s))
             .collect();
+        // The last one of a square is the one that counts.
+        let own = |holder: u8, card: u8| {
+            by_hand
+                .iter()
+                .rfind(|m| m.0 == holder && m.1 == card)
+                .is_some_and(|m| m.2 != Mark::Unknown)
+        };
         let square = |seat: u8, card: u8| {
             let mark = sheet.mark(seat, card);
             let numbers = open
@@ -38,6 +48,7 @@ impl Shelf {
             Square {
                 mark: mark.into(),
                 numbers,
+                own: own(seat, card),
             }
         };
         let cards = || (0u8..).take(CARDS);
@@ -46,7 +57,11 @@ impl Shelf {
                 .map(|card| (0u8..).take(players).map(|p| square(p, card)).collect())
                 .collect(),
             hidden: cards()
-                .map(|card| sheet.mark(HIDDEN, card).into())
+                .map(|card| Square {
+                    mark: sheet.mark(HIDDEN, card).into(),
+                    numbers: Vec::new(),
+                    own: own(HIDDEN, card),
+                })
                 .collect(),
             solution: sheet.solution().to_vec(),
             conflict: sheet.conflict,
@@ -71,7 +86,8 @@ impl Shelf {
     }
 
     /// Marks a square by hand, or erases the user's own mark with
-    /// `Unknown`. No seat is the hidden cards.
+    /// `Unknown`. No seat is the hidden cards. Marking again the square just
+    /// marked is the same play.
     ///
     /// # Errors
     /// `NotFound`, `Finished`, or I/O failures.
@@ -89,13 +105,44 @@ impl Shelf {
         if usize::from(card) >= CARDS || seat.is_some_and(|p| usize::from(p) >= players) {
             return Err(ShelfError::NotFound);
         }
-        let action = Action::Mark {
-            holder: seat.unwrap_or(HIDDEN),
-            card,
-            mark: mark.into(),
+        let holder = seat.unwrap_or(HIDDEN);
+        let play = Play {
+            time: now,
+            joined: false,
+            action: Action::Mark {
+                holder,
+                card,
+                mark: mark.into(),
+            },
         };
-        s.play(game, now, action)
+        let here = |p: &Play| matches!(p.action, Action::Mark { holder: h, card: c, .. } if (h, c) == (holder, card));
+        let plays = s.plays(game)?;
+        let last = plays.live().last().filter(|(_, p)| here(p)).map(|l| l.0);
+        let before = plays.live().filter(|(_, p)| here(p)).count();
+        match last {
+            // Back to how it was before touching it.
+            Some(last) if mark == CardMark::Unknown && before == 1 => plays.remove_each(&[last])?,
+            Some(last) => plays.set(last, play)?,
+            None => {
+                plays.add(play)?;
+            }
+        }
+        Ok(())
     }
+}
+
+/// The number each suggestion leaves in the column of who showed a card:
+/// 1, 2, 3... for each player. None if the card is known, or nobody had any.
+pub(crate) fn numbers(said: &[Suggestion]) -> Vec<Option<u32>> {
+    let mut count = [0u32; MAX_PLAYERS];
+    said.iter()
+        .map(|s| {
+            let shower = s.shower.filter(|_| s.shown.is_none())?;
+            let number = &mut count[usize::from(shower)];
+            *number += 1;
+            Some(*number)
+        })
+        .collect()
 }
 
 type Written = (Vec<Suggestion>, Vec<(u8, u8, Mark)>);
@@ -118,7 +165,10 @@ impl State {
             match play.action {
                 Action::Suggest(s) => said.push(s),
                 Action::Mark { holder, card, mark } => by_hand.push((holder, card, mark)),
-                Action::Move(_) => {}
+                Action::Move(_)
+                | Action::Work { .. }
+                | Action::Out { .. }
+                | Action::Step { .. } => {}
             }
         }
         Ok((said, by_hand))

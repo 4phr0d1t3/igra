@@ -2,14 +2,22 @@ import SwiftUI
 
 /// The detective's sheet: a row per card and a column per player, plus one
 /// for the hidden cards. Rust fills in what follows from the suggestions; a
-/// square touched is marked by hand.
+/// square touched is marked by hand, and the names touched are what someone
+/// asks for.
 struct CardRows: View {
+    /// The least Apple asks for what is touched.
+    private static let square: CGFloat = 44
+
     @Environment(Store.self) private var store
+    @Environment(Nav.self) private var nav
     let game: GameInfo
     let plays: UInt32?
+    /// None in a finished game: there is nothing to write.
+    var draft: Binding<SuggestionDraft>?
 
-    /// Smaller with many players, so the cards' names fit on an iPhone.
-    private var square: CGFloat { game.players.count > 4 ? 28 : 34 }
+    /// Where there is room, the squares stand beside the card's name;
+    /// elsewhere under it, sharing the whole width.
+    private var width: CGFloat? { nav.wide ? (game.players.count > 4 ? Self.square : 60) : nil }
 
     var body: some View {
         if let sheet = store.sheet(game.index, plays: plays) {
@@ -30,60 +38,109 @@ struct CardRows: View {
                     }
                 }
             }
-            ForEach(Card.groups, id: \.cards) { group in
+            if draft != nil && store.plays(game.index).isEmpty {
                 Section {
+                } footer: {
+                    Text("Touch the names of the three cards someone asks for, and then who showed one. Touch a square to mark it.")
+                }
+            }
+            ForEach(Card.groups, id: \.cards) { group in
+                Section(group.title) {
+                    names
                     ForEach(group.cards, id: \.self) { row($0, sheet) }
-                } header: {
-                    HStack(spacing: 4) {
-                        Text(group.title)
-                        Spacer(minLength: 0)
-                        ForEach(game.seats, id: \.self) { seat in
-                            Text(verbatim: String(game.name(seat).prefix(3)))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .frame(width: square)
-                        }
-                        Image(systemName: "questionmark")
-                            .frame(width: square)
-                            .accessibilityLabel("Hidden")
-                    }
-                    .textCase(nil)
                 }
             }
         }
     }
 
-    private func row(_ card: UInt8, _ sheet: CardSheet) -> some View {
+    /// Whose each column is, over the squares.
+    private var names: some View {
         HStack(spacing: 4) {
-            Text(verbatim: Card.name(card))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .strikethrough(sheet.hidden[Int(card)] == .no)
-                .foregroundStyle(sheet.hidden[Int(card)] == .no ? Color.secondary : Color.primary)
-            Spacer(minLength: 0)
+            if width != nil { Spacer(minLength: 0) }
             ForEach(game.seats, id: \.self) { seat in
-                let known = sheet.squares[Int(card)][Int(seat)]
-                cell(card, seat, known.mark, known.numbers)
+                Text(verbatim: game.name(seat))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .column(width)
             }
-            cell(card, nil, sheet.hidden[Int(card)], [])
+            Image(systemName: "questionmark")
+                .accessibilityLabel("Hidden")
+                .column(width)
         }
-        .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
     }
 
-    /// The user's own column comes from their cards: nothing to mark there.
+    private func row(_ card: UInt8, _ sheet: CardSheet) -> some View {
+        let layout = width == nil
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            if let draft {
+                let picked = draft.wrappedValue.has(card)
+                Button { draft.wrappedValue.touch(card) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(picked ? store.accent : Color.secondary)
+                        name(card, sheet)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            } else {
+                name(card, sheet)
+            }
+            HStack(spacing: 4) {
+                ForEach(game.seats, id: \.self) { seat in
+                    cell(card, seat, sheet.squares[Int(card)][Int(seat)])
+                }
+                cell(card, nil, sheet.hidden[Int(card)])
+            }
+        }
+        .listRowInsets(EdgeInsets(top: width == nil ? 0 : 6, leading: 16, bottom: 6, trailing: 16))
+    }
+
+    private func name(_ card: UInt8, _ sheet: CardSheet) -> some View {
+        let out = sheet.hidden[Int(card)].mark == .no
+        return Text(verbatim: Card.name(card))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .strikethrough(out)
+            .foregroundStyle(out ? Color.secondary : Color.primary)
+            .frame(maxWidth: .infinity, minHeight: Self.square, alignment: .leading)
+    }
+
+    /// A touch goes from a check to a cross, and to nothing. What is worked
+    /// out, as the user's own column, is not touched.
     @ViewBuilder
-    private func cell(_ card: UInt8, _ seat: UInt8?, _ mark: CardMark, _ numbers: [UInt32]) -> some View {
-        let face = MarkSquare(mark: mark, numbers: numbers, size: square)
-        if plays != nil || seat == 0 {
+    private func cell(_ card: UInt8, _ seat: UInt8?, _ known: Square) -> some View {
+        let face = MarkSquare(mark: known.mark, numbers: known.numbers, width: width, height: Self.square)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: seat.map(game.name) ?? String(localized: "Hidden")))
+            .accessibilityValue(value(known))
+        if draft == nil || seat == 0 || (known.mark != .unknown && !known.own) {
             face
         } else {
-            Menu {
-                Button("Has it", systemImage: "checkmark") { store.mark(.yes, card: card, seat: seat, in: game.index) }
-                Button("Doesn't have it", systemImage: "xmark") { store.mark(.no, card: card, seat: seat, in: game.index) }
-                Button("Erase my mark", systemImage: "eraser") { store.mark(.unknown, card: card, seat: seat, in: game.index) }
+            Button {
+                let next: CardMark = switch known.mark {
+                case .unknown: .yes
+                case .yes: .no
+                case .no: .unknown
+                }
+                store.mark(next, card: card, seat: seat, in: game.index)
             } label: {
-                face
+                face.contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func value(_ known: Square) -> Text {
+        switch known.mark {
+        case .yes: Text("Has it")
+        case .no: Text("Doesn't have it")
+        case .unknown: Text(verbatim: known.numbers.map(String.init).joined(separator: ", "))
         }
     }
 }
@@ -92,7 +149,9 @@ struct CardRows: View {
 struct MarkSquare: View {
     let mark: CardMark
     let numbers: [UInt32]
-    let size: CGFloat
+    /// All there is if none.
+    let width: CGFloat?
+    let height: CGFloat
 
     var body: some View {
         ZStack {
@@ -100,88 +159,182 @@ struct MarkSquare: View {
                 .fill(mark == .yes ? Color.green : Color(uiColor: .tertiarySystemFill))
             switch mark {
             case .yes:
-                Glyph(name: "checkmark", size: size)
+                Glyph(name: "checkmark", size: height)
                     .foregroundStyle(.white)
             case .no:
-                Glyph(name: "xmark", size: size * 0.8)
+                Glyph(name: "xmark", size: height * 0.8)
                     .foregroundStyle(.secondary)
             case .unknown:
                 Text(verbatim: numbers.map(String.init).joined(separator: " "))
-                    .font(.caption2.weight(.semibold))
+                    .font(numbers.count < 3 ? .title3.weight(.semibold) : .callout.weight(.semibold))
                     .foregroundStyle(.tint)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.5)
                     .multilineTextAlignment(.center)
                     .padding(2)
             }
         }
-        .frame(width: size, height: size)
+        .column(width)
+        .frame(height: height)
     }
 }
 
-/// What someone asked, and who showed a card.
-struct SuggestionForm: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let index: UInt32
+extension View {
+    /// As wide as `width`, or an equal part of what there is.
+    @ViewBuilder
+    fileprivate func column(_ width: CGFloat?) -> some View {
+        if let width {
+            frame(width: width)
+        } else {
+            frame(maxWidth: .infinity)
+        }
+    }
+}
 
-    @State private var asker: UInt8 = 0
-    @State private var suspect = Card.suspects[0]
-    @State private var weapon = Card.weapons[0]
-    @State private var room = Card.rooms[0]
-    @State private var shower: UInt8?
-    @State private var shown: UInt8?
+/// The suggestion being written on the sheet: its cards, one of each kind,
+/// who asks and who showed one.
+struct SuggestionDraft {
+    enum Shower: Hashable {
+        /// Not said yet: it is not the same as nobody.
+        case unsaid
+        case nobody
+        case seat(UInt8)
+    }
+
+    /// Suspect, weapon and room.
+    private(set) var cards: [UInt8?] = [nil, nil, nil]
+    var asker: UInt8 = 0 {
+        didSet {
+            if shower == .seat(asker) { shower = .unsaid }
+            if !seen { shown = nil }
+        }
+    }
+    var shower = Shower.unsaid { didSet { shown = nil } }
+    /// Which one, if the user knows.
+    var shown: UInt8?
+
+    var isEmpty: Bool { cards.allSatisfy { $0 == nil } }
 
     /// The user sees the card only if they asked or showed it.
-    private var seen: Bool { shower != nil && (asker == 0 || shower == 0) }
+    var seen: Bool {
+        if case .seat(let seat) = shower { asker == 0 || seat == 0 } else { false }
+    }
+
+    func has(_ card: UInt8) -> Bool { cards.contains(card) }
+
+    /// Picks a card in the place of the other of its kind, or lets it go.
+    mutating func touch(_ card: UInt8) {
+        guard let kind = Card.groups.firstIndex(where: { $0.cards.contains(card) }) else { return }
+        cards[kind] = cards[kind] == card ? nil : card
+        shown = nil
+    }
+
+    /// None until it is all said.
+    var input: SuggestionInput? {
+        guard let suspect = cards[0], let weapon = cards[1], let room = cards[2] else { return nil }
+        let who: UInt8?
+        switch shower {
+        case .unsaid: return nil
+        case .nobody: who = nil
+        case .seat(let seat): who = seat
+        }
+        return SuggestionInput(asker: asker, suspect: suspect, weapon: weapon, room: room, shower: who, shown: shown)
+    }
+}
+
+/// Under the sheet while a suggestion is written: who asks, who showed a
+/// card and which one.
+struct SuggestionBar: View {
+    @Environment(Store.self) private var store
+    @Environment(Nav.self) private var nav
+    let game: GameInfo
+    @Binding var draft: SuggestionDraft
+
+    private var cards: [UInt8] { draft.cards.compactMap { $0 } }
 
     var body: some View {
-        Form {
-            if let game = store.game(index) {
-                Section {
-                    Picker("Who asks", selection: $asker) {
-                        ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag($0) }
-                    }
+        Group {
+            if nav.wide {
+                // In one line: an iPhone lying down has little height.
+                HStack(spacing: 12) {
+                    names
+                    fields.layoutPriority(1)
+                    buttons
                 }
-                Section {
-                    cards("Suspect", $suspect, Card.suspects)
-                    cards("Weapon", $weapon, Card.weapons)
-                    cards("Room", $room, Card.rooms)
-                }
-                Section {
-                    Picker("Who showed a card", selection: $shower) {
-                        Text("Nobody").tag(UInt8?.none)
-                        ForEach(game.seats.filter { $0 != asker }, id: \.self) {
-                            Text(verbatim: game.name($0)).tag(UInt8?.some($0))
-                        }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        names
+                        buttons
                     }
-                    if seen {
-                        Picker("Card shown", selection: $shown) {
-                            Text("Not chosen").tag(UInt8?.none)
-                            ForEach([suspect, weapon, room], id: \.self) {
-                                Text(verbatim: Card.name($0)).tag(UInt8?.some($0))
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("Whoever sits between them and showed nothing is marked as not having any of the three.")
+                    fields
                 }
             }
         }
-        .onChange(of: asker) { _, now in if shower == now { shower = nil } }
-        .onChange(of: [suspect, weapon, room]) { shown = nil }
-        .onChange(of: seen) { shown = nil }
-        .onChange(of: shower) { shown = nil }
-        .navigationTitle("New suggestion")
-        .formButtons(save: "Save", ready: true) {
-            let input = SuggestionInput(
-                asker: asker, suspect: suspect, weapon: weapon, room: room, shower: shower, shown: shown)
-            if store.suggest(input, in: index) { dismiss() }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var names: some View {
+        Text(verbatim: cards.map(Card.name).joined(separator: ", "))
+            .font(.headline)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+            .frame(minWidth: 90, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 12) {
+            RoundButton(systemImage: "xmark", label: "Cancel") { draft = SuggestionDraft() }
+            RoundButton(systemImage: "checkmark", label: "Save", tint: .green) {
+                if let input = draft.input, store.suggest(input, in: game.index) { draft = SuggestionDraft() }
+            }
+            .disabled(draft.input == nil)
+            .opacity(draft.input == nil ? 0.4 : 1)
         }
     }
 
-    private func cards(_ title: LocalizedStringKey, _ card: Binding<UInt8>, _ all: [UInt8]) -> some View {
-        Picker(title, selection: card) {
-            ForEach(all, id: \.self) { Text(verbatim: Card.name($0)).tag($0) }
+    private var fields: some View {
+        HStack(alignment: .top, spacing: 8) {
+            field("Who asks") {
+                Picker("Who asks", selection: $draft.asker) {
+                    ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag($0) }
+                }
+            }
+            field("Who showed a card") {
+                Picker("Who showed a card", selection: $draft.shower) {
+                    if draft.shower == .unsaid { Text("Choose").tag(SuggestionDraft.Shower.unsaid) }
+                    ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) {
+                        Text(verbatim: game.name($0)).tag(SuggestionDraft.Shower.seat($0))
+                    }
+                    Text("Nobody").tag(SuggestionDraft.Shower.nobody)
+                }
+            }
+            if draft.seen {
+                field("Card shown") {
+                    Picker("Card shown", selection: $draft.shown) {
+                        Text("Not chosen").tag(UInt8?.none)
+                        ForEach(cards, id: \.self) { Text(verbatim: Card.name($0)).tag(UInt8?.some($0)) }
+                    }
+                }
+            }
         }
+    }
+
+    private func field(_ title: LocalizedStringKey, @ViewBuilder picker: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            picker()
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .lineLimit(1)
+                .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

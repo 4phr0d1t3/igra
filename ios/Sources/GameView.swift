@@ -3,21 +3,27 @@ import SwiftUI
 /// The first tab: the game going on, or how to start one.
 struct GameView: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
-    @State private var finishing = false
 
     var body: some View {
+        @Bindable var nav = nav
         NavigationStack(path: nav.path(.game)) {
             Group {
                 if let game = store.current {
-                    TableView(game: game, plays: nil)
+                    TableView(game: game)
                         .navigationTitle(Text(verbatim: game.name))
                         .toolbar { tools(game) }
-                        .confirmationDialog("Finish this game?", isPresented: $finishing, titleVisibility: .visible) {
-                            Button("Finish game") { store.finish(game.index) }
+                        .confirmationDialog("Finish this game?", isPresented: $nav.finishing, titleVisibility: .visible) {
+                            ForEach(game.seats, id: \.self) { seat in
+                                Button { store.finish(game.index, winner: seat) } label: { Text(verbatim: game.name(seat)) }
+                            }
+                            Button("Nobody") { store.finish(game.index, winner: nil) }
                         } message: {
-                            Text("It goes to History, where you can see it play by play.")
+                            Text("Choose who won. It goes to History, where you can see it play by play.")
                         }
+                } else if let game = table.joined {
+                    GuestView(game: game)
                 } else {
                     ContentUnavailableView {
                         Label("No game going on", systemImage: "dice")
@@ -26,6 +32,7 @@ struct GameView: View {
                     } actions: {
                         Button("New game") { nav.sheet = .newGame }
                             .buttonStyle(.borderedProminent)
+                        Button("Join a game") { nav.sheet = .join }
                     }
                     .navigationTitle("Game")
                 }
@@ -34,112 +41,279 @@ struct GameView: View {
         }
     }
 
+    /// On the Duo these are in the column.
     @ToolbarContentBuilder
     private func tools(_ game: GameInfo) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Menu("More", systemImage: "ellipsis") {
-                Button("Note", systemImage: "note.text") { nav.sheet = .note(game.index) }
-                Button("Finish game", systemImage: "flag.checkered") { finishing = true }
-            }
-        }
-        // On the Duo these are in the column.
         if !nav.rail {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu("More", systemImage: "ellipsis") { GameMenu(game: game) }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Undo", systemImage: "arrow.uturn.backward") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
-                Button(game.kind.action, systemImage: "plus") { nav.sheet = game.actionSheet }
+                if game.kind != .detective {
+                    Button("Connect iPhones", systemImage: "iphone.radiowaves.left.and.right") { nav.sheet = .invite(game.index) }
+                }
             }
         }
     }
 }
 
-/// How a game stands, now or after its first `plays` (a finished one, which
-/// cannot be touched).
-struct TableView: View {
-    let game: GameInfo
-    let plays: UInt32?
-
-    var body: some View {
-        switch game.kind {
-        case .money: List { MoneyRows(game: game, plays: plays) }
-        case .resources: List { ResourceRows(game: game, plays: plays) }
-        case .detective: List { CardRows(game: game, plays: plays) }
-        }
-    }
-}
-
-/// Each player's money. Touching one pays from it.
-struct MoneyRows: View {
-    @Environment(Store.self) private var store
+/// The rest of what can be done with the game going on.
+struct GameMenu: View {
     @Environment(Nav.self) private var nav
     let game: GameInfo
-    let plays: UInt32?
 
     var body: some View {
-        let has = store.board(game.index, plays: plays).has
-        Section {
-            ForEach(Array(has.enumerated()), id: \.offset) { seat, amounts in
-                Button {
-                    nav.sheet = .transfer(game.index, UInt8(seat))
-                } label: {
-                    LabeledContent {
-                        Text(amounts.first ?? 0, format: .number)
-                            .font(.title2.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.primary)
-                            .contentTransition(.numericText())
-                    } label: {
-                        Text(verbatim: game.name(UInt8(seat)))
-                            .foregroundStyle(Color.primary)
+        if game.kind != .detective {
+            Button("New transfer", systemImage: "arrow.left.arrow.right") { nav.sheet = .transfer(game.index, nil) }
+        }
+        Button("Note", systemImage: "note.text") { nav.sheet = .note(game.index) }
+        Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
+    }
+}
+
+/// How the game going on stands, and what can be done in it.
+struct TableView: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let game: GameInfo
+    /// What is being written on a detective's sheet.
+    @State private var draft = SuggestionDraft()
+
+    var body: some View {
+        List {
+            if game.kind == .detective {
+                CardRows(game: game, plays: nil, draft: $draft)
+            } else {
+                if let seat = table.champion { ChampionRows(seat: seat) }
+                if let auction = table.auction { AuctionRows(auction: auction) }
+                if let robber = table.robber { RobberRows(robber: robber) }
+                let estate = store.estate(game.index)
+                let villages = store.villages(game.index)
+                Section {
+                    if villages != nil {
+                        VillageButtons()
+                    } else {
+                        DealButtons(resources: game.kind == .resources, board: estate != nil)
                     }
-                    .padding(.vertical, 6)
                 }
-                .disabled(plays != nil)
+                Section {
+                    PlayerCards(
+                        players: game.players, has: store.board(game.index).has, resources: game.kind == .resources,
+                        here: table.here, estate: estate, villages: villages, out: table.out
+                    ) { nav.sheet = .transfer(game.index, $0) }
+                } footer: {
+                    Text("Touch who pays.")
+                }
+                if let estate { MyPlaces(estate: estate) }
             }
-        } footer: {
-            if plays == nil { Text("Touch who pays.") }
+            // Only here: the other iPhones leave the game, not finish it.
+            Section {
+                if game.kind == .money { BankruptButton() }
+                Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !draft.isEmpty { SuggestionBar(game: game, draft: $draft) }
+        }
+        .animation(.default, value: draft.isEmpty)
+    }
+}
+
+/// A game kept on another iPhone.
+struct GuestView: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let game: SharedGame
+
+    var body: some View {
+        List {
+            if game.over {
+                Section {
+                    Label("The game is over.", systemImage: "flag.checkered")
+                    if let winner = game.winner { WinnerLabel(name: table.name(winner)) }
+                    Button("Close") { table.leave() }
+                }
+            } else if table.connected {
+                if let seat = table.champion { ChampionRows(seat: seat) }
+                if let auction = game.auction { AuctionRows(auction: auction) }
+                if let robber = game.robber { RobberRows(robber: robber) }
+                if game.villages != nil {
+                    Section { VillageButtons() }
+                } else if !game.out.contains(table.mySeat) {
+                    Section { DealButtons(resources: game.resources, board: game.estate != nil) }
+                }
+            } else {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Looking for the iPhone that keeps the game…").foregroundStyle(.secondary)
+                    }
+                    if table.denied { DeniedRows() }
+                }
+            }
+            Section {
+                PlayerCards(players: game.players, has: game.has, resources: game.resources, here: table.here, estate: game.estate,
+                    villages: game.villages, out: game.out)
+            }
+            if let estate = game.estate, table.connected { MyPlaces(estate: estate) }
+            if !game.resources && table.connected { Section { BankruptButton() } }
+        }
+        .navigationTitle(Text(verbatim: game.name))
+        .toolbar {
+            if !nav.rail && !game.over {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("More", systemImage: "ellipsis") { GuestMenu() }
+                }
+            }
+        }
+    }
+}
+
+/// While there is somebody to play with, and this iPhone's is not out.
+struct BankruptButton: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+
+    var body: some View {
+        if table.playing.count > 1 && !table.running.isEmpty {
+            Button("Bankruptcy", systemImage: "xmark.circle", role: .destructive) { nav.sheet = .bankrupt }
+        }
+    }
+}
+
+struct GuestMenu: View {
+    @Environment(Tabletop.self) private var table
+
+    var body: some View {
+        Button("Leave game", systemImage: "rectangle.portrait.and.arrow.right") { table.leave() }
+    }
+}
+
+/// What each player has, a card for each one: one column on an iPhone held
+/// upright, two where they fit.
+struct PlayerCards: View {
+    let players: [String]
+    let has: [[UInt32]]
+    let resources: Bool
+    /// The seats with an iPhone connected.
+    var here: [UInt8] = []
+    var estate: EstateInfo?
+    var villages: [VillageInfo]?
+    /// The seats of who is bankrupt.
+    var out: [UInt8] = []
+    var touch: ((UInt8) -> Void)?
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+            ForEach(players.indices, id: \.self) { seat in
+                if let touch {
+                    Button { touch(UInt8(seat)) } label: { card(seat) }
+                        .buttonStyle(.plain)
+                } else {
+                    card(seat)
+                }
+            }
         }
         .animation(.default, value: has)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
     }
-}
 
-/// Each player's resources, under their names.
-struct ResourceRows: View {
-    @Environment(Store.self) private var store
-    @Environment(Nav.self) private var nav
-    let game: GameInfo
-    let plays: UInt32?
-
-    var body: some View {
-        let has = store.board(game.index, plays: plays).has
-        ForEach(Array(has.enumerated()), id: \.offset) { seat, amounts in
-            Section {
-                Button {
-                    nav.sheet = .transfer(game.index, UInt8(seat))
-                } label: {
-                    HStack {
-                        ForEach(Array(amounts.enumerated()), id: \.offset) { resource, amount in
-                            VStack(spacing: 6) {
-                                Glyph(name: Resource.icons[resource], size: 48)
-                                    .foregroundStyle(Resource.colors[resource])
-                                Text(amount, format: .number)
-                                    .font(.headline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(amount == 0 ? Color.secondary : Color.primary)
-                                    .contentTransition(.numericText())
-                            }
-                            .frame(maxWidth: .infinity)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(Resource.names[resource]))
-                            .accessibilityValue(Text(amount, format: .number))
-                        }
-                    }
+    private func card(_ seat: Int) -> some View {
+        let amounts = has.indices.contains(seat) ? has[seat] : []
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text(verbatim: players[seat])
+                    .font(.headline)
+                    .lineLimit(1)
+                // Only once there is another one.
+                if here.count > 1 && here.contains(UInt8(seat)) {
+                    Image(systemName: "iphone")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Connected")
                 }
-                .disabled(plays != nil)
-            } header: {
-                Text(verbatim: game.name(UInt8(seat)))
+                Spacer(minLength: 8)
+                if out.contains(UInt8(seat)) {
+                    Text("Bankrupt").foregroundStyle(.secondary)
+                } else if let villages, villages.indices.contains(seat) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trophy").font(.footnote).foregroundStyle(.secondary)
+                        Text(Int(villages[seat].points), format: .number)
+                            .font(.title2.weight(.semibold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Points")
+                    .accessibilityValue(Text(Int(villages[seat].points), format: .number))
+                } else if !resources {
+                    Text(amounts.first ?? 0, format: .number)
+                        .font(.title2.weight(.semibold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
             }
-            .animation(.default, value: amounts)
+            if let estate { places(estate, UInt8(seat)) }
+            if let villages, villages.indices.contains(seat) { VillageRow(village: villages[seat]) }
+            if resources {
+                HStack(alignment: .top, spacing: 4) {
+                    ForEach(amounts.indices, id: \.self) { resource($0, amounts[$0]) }
+                }
+            }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+    }
+
+    /// The colors of what they own; the mortgaged ones, faded.
+    @ViewBuilder
+    private func places(_ estate: EstateInfo, _ seat: UInt8) -> some View {
+        let owned = estate.places(of: seat)
+        if !owned.isEmpty || estate.cards(of: seat) > 0 {
+            HStack(spacing: 3) {
+                ForEach(owned, id: \.self) { place in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Site.color(place))
+                        .opacity(estate.deeds[Int(place)].mortgaged ? 0.3 : 1)
+                        .frame(maxWidth: 14, minHeight: 12, maxHeight: 12)
+                }
+                if estate.cards(of: seat) > 0 {
+                    Image(systemName: "key.fill").font(.caption).foregroundStyle(.orange)
+                        .accessibilityLabel("Get out of jail card")
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Properties")
+            .accessibilityValue(Text(owned.count, format: .number))
+        }
+    }
+
+    private func resource(_ i: Int, _ amount: UInt32) -> some View {
+        VStack(spacing: 4) {
+            Text(verbatim: Resource.icons[i])
+                .font(.title2)
+                .opacity(amount == 0 ? 0.4 : 1)
+            Text(Resource.names[i])
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(amount, format: .number)
+                .font(.headline)
+                .monospacedDigit()
+                .foregroundStyle(amount == 0 ? Color.secondary : Color.primary)
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(Resource.names[i]))
+        .accessibilityValue(Text(amount, format: .number))
     }
 }

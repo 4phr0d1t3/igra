@@ -6,7 +6,9 @@
 //!
 //! It is the method of numbers: a suggestion someone answers without the
 //! user seeing the card leaves its number on that player's three cards. Once
-//! two of them are ruled out, the third one is theirs.
+//! two of them are ruled out, the third one is theirs. And if their numbers
+//! already need as many cards as they have left (two numbers with no card in
+//! common, and two cards), they have nothing out of them.
 
 use crate::game::MAX_PLAYERS;
 
@@ -65,6 +67,8 @@ pub struct Sheet {
     players: usize,
     /// By column (a seat, or [`LAST`] for the hidden cards), then card.
     marks: [[Mark; CARDS]; MAX_PLAYERS + 1],
+    /// The fewest and the most cards each seat can have.
+    dealt: [(usize, usize); MAX_PLAYERS],
     /// Two things that cannot both be: something was written down wrong.
     pub conflict: bool,
 }
@@ -73,18 +77,31 @@ impl Sheet {
     /// The sheet of a game of `players`, the user in seat 0 with the cards
     /// in `hand` (one bit each).
     ///
+    /// `extra` are the seats with one card more than the rest, one bit each,
+    /// when 18 does not divide evenly; 0 if it is not known.
     /// `by_hand` are the user's own marks, as (holder, card, mark), the last
     /// one of each square being the one that counts.
     #[must_use]
     pub fn new(
         players: usize,
         hand: u32,
+        extra: u8,
         suggestions: &[Suggestion],
         by_hand: &[(u8, u8, Mark)],
     ) -> Self {
+        let players = players.clamp(1, MAX_PLAYERS);
+        let (fewest, most) = (DEALT / players, DEALT.div_ceil(players));
+        let mut dealt = [(fewest, most); MAX_PLAYERS];
+        if extra != 0 {
+            for (seat, dealt) in dealt.iter_mut().enumerate() {
+                let count = if extra >> seat & 1 == 1 { most } else { fewest };
+                *dealt = (count, count);
+            }
+        }
         let mut sheet = Self {
-            players: players.clamp(1, MAX_PLAYERS),
+            players,
             marks: [[Mark::Unknown; CARDS]; MAX_PLAYERS + 1],
+            dealt,
             conflict: false,
         };
         for card in 0..CARDS {
@@ -162,12 +179,11 @@ impl Sheet {
         for group in GROUPS {
             self.settle(group.map(|card| (LAST, card)), 1, 1);
         }
-        // Nobody has more cards than were dealt, nor fewer. When 18 does not
-        // divide evenly, who got one more is not known.
-        let fewest = DEALT / self.players;
-        let most = DEALT.div_ceil(self.players);
+        // Nobody has more cards than were dealt, nor fewer.
         for seat in 1..self.players {
+            let (fewest, most) = self.dealt[seat];
             self.settle((0..CARDS).map(|card| (seat, card)), fewest, most);
+            self.fit_numbers(seat, suggestions);
         }
         // Whoever showed a card has one of the three.
         for s in suggestions {
@@ -177,6 +193,39 @@ impl Sheet {
             }
         }
         self.marks != before
+    }
+
+    /// Rules out the cards that would leave one of a seat's numbers without
+    /// room among the cards they have left.
+    fn fit_numbers(&mut self, seat: usize, suggestions: &[Suggestion]) {
+        let marks = &self.marks[seat];
+        let bits = |mark| {
+            (0..CARDS)
+                .filter(|&c| marks[c] == mark)
+                .fold(0u32, |all, c| all | 1 << c)
+        };
+        let (yes, unknown) = (bits(Mark::Yes), bits(Mark::Unknown));
+        let left = self.dealt[seat].1.saturating_sub(yes.count_ones() as usize);
+        // The cards each number can still be.
+        let open: Vec<u32> = suggestions
+            .iter()
+            .filter(|s| s.shower.is_some_and(|w| usize::from(w) == seat))
+            .map(|s| s.cards.iter().fold(0, |all, &c| all | 1u32 << c))
+            .filter(|cards| cards & yes == 0)
+            .map(|cards| cards & unknown)
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        if !cover(&open, 0, left) {
+            self.conflict = true;
+            return;
+        }
+        for (card, mark) in self.marks[seat].iter_mut().enumerate() {
+            if *mark == Mark::Unknown && !cover(&open, 1 << card, left - 1) {
+                *mark = Mark::No;
+            }
+        }
     }
 
     /// Of these squares, at least `fewest` and at most `most` are a yes.
@@ -226,6 +275,17 @@ impl Sheet {
     }
 }
 
+/// Whether every number has one of its cards among `had` and `left` more.
+fn cover(numbers: &[u32], had: u32, left: usize) -> bool {
+    let Some(next) = numbers.iter().find(|&&cards| cards & had == 0) else {
+        return true;
+    };
+    left > 0
+        && (0..CARDS)
+            .map(|card| 1 << card)
+            .any(|bit| next & bit != 0 && cover(numbers, had | bit, left - 1))
+}
+
 fn column(holder: u8) -> usize {
     usize::from(holder).min(LAST)
 }
@@ -250,7 +310,7 @@ mod tests {
 
     #[test]
     fn the_hand_is_nobody_elses() {
-        let sheet = Sheet::new(3, HAND, &[], &[]);
+        let sheet = Sheet::new(3, HAND, 0, &[], &[]);
         assert_eq!(sheet.mark(0, 0), Mark::Yes);
         assert_eq!(sheet.mark(0, 2), Mark::No);
         assert_eq!(sheet.mark(1, 0), Mark::No);
@@ -264,7 +324,7 @@ mod tests {
     fn a_number_becomes_a_card_when_the_other_two_are_out() {
         // 1 asks, 2 shows one of 2, 8 and 14 without the user seeing it.
         let first = ask(1, [2, 8, 14], Some(2), None);
-        let sheet = Sheet::new(3, HAND, &[first], &[]);
+        let sheet = Sheet::new(3, HAND, 0, &[first], &[]);
         assert!(sheet.is_open(&first));
         assert_eq!(sheet.mark(2, 2), Mark::Unknown);
 
@@ -274,7 +334,7 @@ mod tests {
             ask(1, [2, 6, 12], Some(0), Some(6)),
             ask(1, [0, 8, 13], Some(0), Some(0)),
         ];
-        let sheet = Sheet::new(3, HAND, &more, &[]);
+        let sheet = Sheet::new(3, HAND, 0, &more, &[]);
         assert_eq!(sheet.mark(2, 2), Mark::No);
         assert_eq!(sheet.mark(2, 14), Mark::Yes);
         assert_eq!(sheet.mark(1, 14), Mark::No);
@@ -286,7 +346,7 @@ mod tests {
     #[test]
     fn what_nobody_shows_is_hidden() {
         // The user asks for one card that is not theirs.
-        let sheet = Sheet::new(3, HAND, &[ask(0, [3, 6, 12], None, None)], &[]);
+        let sheet = Sheet::new(3, HAND, 0, &[ask(0, [3, 6, 12], None, None)], &[]);
         assert_eq!(sheet.solution(), [Some(3), None, None]);
         assert_eq!(sheet.mark(HIDDEN, 4), Mark::No);
     }
@@ -294,19 +354,59 @@ mod tests {
     #[test]
     fn a_full_hand_has_nothing_else() {
         let by_hand: Vec<_> = [2, 3, 8, 9, 14, 15].map(|c| (1, c, Mark::Yes)).into();
-        let sheet = Sheet::new(3, HAND, &[], &by_hand);
+        let sheet = Sheet::new(3, HAND, 0, &[], &by_hand);
         assert_eq!(sheet.mark(1, 20), Mark::No);
         assert_eq!(sheet.mark(2, 20), Mark::Unknown);
         assert!(!sheet.conflict);
     }
 
+    /// Six players, three cards each: the user has 0, 6 and 12.
+    #[test]
+    fn numbers_with_nothing_in_common_fill_the_hand() {
+        let ask = |asker, cards| Suggestion {
+            asker,
+            cards,
+            shower: Some(1),
+            shown: None,
+        };
+        let said = [ask(0, [1, 7, 13]), ask(5, [2, 8, 14])];
+        let hand = 1 | 1 << 6 | 1 << 12;
+        // Three cards and two numbers: room for one more.
+        let sheet = Sheet::new(6, hand, 0, &said, &[]);
+        assert_eq!(sheet.mark(1, 20), Mark::Unknown);
+        // One of the three known, two numbers for the other two.
+        let seen = [(1, 19, Mark::Yes)];
+        let sheet = Sheet::new(6, hand, 0, &said, &seen);
+        assert_eq!(sheet.mark(1, 20), Mark::No);
+        assert_eq!(sheet.mark(1, 3), Mark::No);
+        assert_eq!(sheet.mark(1, 13), Mark::Unknown);
+        assert!(!sheet.conflict);
+        // Two of the three known: the card left is in both, and there is none.
+        let wrong = [(1, 19, Mark::Yes), (1, 20, Mark::Yes)];
+        assert!(Sheet::new(6, hand, 0, &said, &wrong).conflict);
+    }
+
+    #[test]
+    fn who_has_one_card_more() {
+        // Four players: 5, 5, 4 and 4. The user has 0, 1, 6, 7 and 12.
+        let hand = 1 | 1 << 1 | 1 << 6 | 1 << 7 | 1 << 12;
+        let four: Vec<_> = [2, 3, 8, 9].map(|c| (2, c, Mark::Yes)).into();
+        let sheet = Sheet::new(4, hand, 0, &[], &four);
+        assert_eq!(sheet.mark(2, 20), Mark::Unknown);
+        let sheet = Sheet::new(4, hand, 0b0011, &[], &four);
+        assert_eq!(sheet.mark(2, 20), Mark::No);
+    }
+
     #[test]
     fn the_last_mark_counts_and_opposites_are_told() {
         let erased = [(1, 2, Mark::Yes), (1, 2, Mark::Unknown)];
-        assert_eq!(Sheet::new(3, HAND, &[], &erased).mark(1, 2), Mark::Unknown);
+        assert_eq!(
+            Sheet::new(3, HAND, 0, &[], &erased).mark(1, 2),
+            Mark::Unknown
+        );
 
         let wrong = [(1, 0, Mark::Yes)];
-        assert!(Sheet::new(3, HAND, &[], &wrong).conflict);
+        assert!(Sheet::new(3, HAND, 0, &[], &wrong).conflict);
     }
 
     /// Whole games dealt at random: the sheet never says something false.
@@ -355,7 +455,10 @@ mod tests {
                 });
             }
 
-            let sheet = Sheet::new(players, hand, &said, &[]);
+            let extra = (0..DEALT % players).fold(0, |e, seat| e | 1 << seat);
+            // Knowing who has one more, or not.
+            let extra = if round % 8 < 4 { extra } else { 0 };
+            let sheet = Sheet::new(players, hand, extra, &said, &[]);
             assert!(!sheet.conflict);
             for holder in (0..players).chain([LAST]) {
                 for (card, &place) in at.iter().enumerate() {

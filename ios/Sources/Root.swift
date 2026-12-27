@@ -27,6 +27,8 @@ enum Tab: Hashable, CaseIterable {
 enum Page: Hashable {
     /// A finished game, play by play.
     case past(UInt32)
+    /// The classic board.
+    case places
     case appColor
     case data
 }
@@ -36,8 +38,19 @@ enum Sheet: Identifiable, Hashable {
     case newGame
     /// Moves money or resources, from that player if one was touched.
     case transfer(UInt32, UInt8?)
-    case suggestion(UInt32)
     case note(UInt32)
+    /// Money or resources with another player, or with the bank.
+    case deal(Deal)
+    /// A place of the board, and its cards to get out of jail.
+    case place(UInt8)
+    case jail
+    /// What is done with resources.
+    case take, build, swap, robber
+    case discard(UInt8)
+    case bankrupt
+    /// The players' iPhones: on the one that keeps the game, and on the rest.
+    case invite(UInt32)
+    case join
     /// The tip jar.
     case tips
 
@@ -52,6 +65,10 @@ final class Nav {
     var builds: [Tab: Int] = [:]
     private var paths: [Tab: [Page]] = [:]
     var sheet: Sheet?
+    /// Asks before finishing the game.
+    var finishing = false
+    /// There is room for two columns: a Duo unfolded, or an iPhone lying down.
+    var wide = false
     /// iPhone Duo: the system's bars stand on the right, and ours join them
     /// in that column.
     var rail = false
@@ -87,6 +104,8 @@ final class Nav {
 
 struct RootView: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(\.scenePhase) private var phase
     @State private var nav = Nav()
     @State private var railWidth: CGFloat = 0
     /// The column's width the last time the system gave one: what Split
@@ -137,6 +156,13 @@ struct RootView: View {
             }
         }
         .environment(nav)
+        .onChange(of: phase, initial: true) { _, now in
+            switch now {
+            case .active: table.wake()
+            case .background: table.pause()
+            default: break
+            }
+        }
         .onChange(of: nav.tab) { left, _ in
             // Once the switch has drawn, so building it again, hidden,
             // does not stutter the rail; not if the user came back already.
@@ -160,8 +186,10 @@ struct RootView: View {
         }
         // With a sheet open, its form says it.
         .modifier(ErrorAlert(active: nav.sheet == nil))
+        .modifier(QuestionAlert(active: nav.sheet == nil))
         .sheet(item: $nav.sheet) { sheet in
             SheetView(sheet: sheet)
+                .modifier(QuestionAlert())
                 .safeAreaPadding(.leading, nav.reserved)
                 .environment(nav)
                 .tint(store.accent)
@@ -195,6 +223,7 @@ struct RootView: View {
         let systemColumn = insets.trailing > insets.leading + 8
         let leftSplit = !systemColumn && learnedRailWidth > 0 && Self.windowEndsBeforeScreen()
         if systemColumn { learnedRailWidth = Double(insets.trailing) }
+        nav.wide = window >= 600
         railWidth = systemColumn ? insets.trailing : leftSplit ? CGFloat(learnedRailWidth) : 0
         nav.reserved = leftSplit ? railWidth : 0
         nav.rail = systemColumn || leftSplit
@@ -251,6 +280,7 @@ struct TabPage: View {
 /// system's own buttons in that column.
 struct Rail: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     /// Where the first button starts, from the top of the screen.
     let top: CGFloat
@@ -280,9 +310,16 @@ struct Rail: View {
     private var page: some View {
         if nav.tab == .game && nav.page == nil {
             if let game = store.current {
-                RoundButton(systemImage: "plus", label: game.kind.action) { nav.sheet = game.actionSheet }
+                if game.kind != .detective {
+                    RoundButton(systemImage: "iphone.radiowaves.left.and.right", label: "Connect iPhones") {
+                        nav.sheet = .invite(game.index)
+                    }
+                }
                 RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
+                RoundMenu(systemImage: "ellipsis", label: "More") { GameMenu(game: game) }
+            } else if let game = table.joined {
+                if !game.over { RoundMenu(systemImage: "ellipsis", label: "More") { GuestMenu() } }
             } else {
                 RoundButton(systemImage: "plus", label: "New game") { nav.sheet = .newGame }
             }
@@ -448,6 +485,27 @@ struct RoundButton: View {
     }
 }
 
+/// A menu, looking as a `RoundButton`.
+struct RoundMenu<Items: View>: View {
+    let systemImage: String
+    let label: LocalizedStringKey
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Glyph(name: systemImage, size: RoundButton.size)
+                .foregroundStyle(Color.primary)
+                .frame(width: RoundButton.size, height: RoundButton.size)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
+        .accessibilityLabel(Text(label))
+    }
+}
+
 extension View {
     /// Liquid Glass on iOS 26, a blurred material before it.
     @ViewBuilder
@@ -471,6 +529,7 @@ struct PageView: View {
         Group {
             switch page {
             case .past(let game): PastGamePage(index: game)
+            case .places: PlacesPage()
             case .appColor: AccentPage()
             case .data: DataPage()
             }
@@ -495,8 +554,18 @@ struct SheetView: View {
             switch sheet {
             case .newGame: NewGameForm()
             case .transfer(let game, let from): TransferForm(index: game, from: from)
-            case .suggestion(let game): SuggestionForm(index: game)
             case .note(let game): NoteForm(index: game)
+            case .deal(let deal): DealForm(deal: deal)
+            case .place(let place): PlaceView(place: place)
+            case .jail: JailView()
+            case .take: TakeView()
+            case .build: BuildView()
+            case .swap: SwapView()
+            case .robber: RobberView()
+            case .discard(let seat): DiscardView(seat: seat)
+            case .bankrupt: BankruptView()
+            case .invite(let game): InviteView(index: game)
+            case .join: JoinView()
             case .tips: TipsView()
             }
         }
