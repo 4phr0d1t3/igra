@@ -20,7 +20,7 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 ## Estado (27 de diciembre de 2026)
 
 - Datos y lógica en Rust: listos, con pruebas y `clippy`.
-- Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. **Aún no se han compilado** en Xcode ni probado en un iPhone (solo se revisó la sintaxis, los nombres del puente y las traducciones).
+- Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. Compilan en Xcode 27 y la 1.0.0 (build 1) se subió a TestFlight el 27 de diciembre de 2026. **Aún no se han probado** en un iPhone.
 - El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` (de cristal, todas del mismo blanco puro) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
 - Ya están el Bundle ID, el perfil "Igra App Store", la app en App Store Connect y los 4 secretos del repo (los mismos de Surca, con el perfil de Igra; dónde están los originales lo dice el `CLAUDE.md` de Tally). Faltan las 4 propinas.
 - Las traducciones nuevas no las ha revisado un nativo.
@@ -85,7 +85,7 @@ cargo bench -p igra-core
 ## Plan de la 1.0
 
 1. ✅ Datos y lógica en Rust.
-2. (Falta compilar y probar) Pantallas en un solo iPhone.
+2. (Falta probar) Pantallas en un solo iPhone.
 3. ✅ Ícono, en capas (falta verlo en el iPhone).
 4. Pasar dinero entre iPhones.
 5. Publicar: textos en 9 idiomas, propinas y capturas.
