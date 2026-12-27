@@ -21,7 +21,8 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 
 - Datos y lógica en Rust: listos, con pruebas y `clippy`.
 - Pantallas en SwiftUI de los tres tipos de juego, Historial y Ajustes: escritas. Compilan en Xcode 27 y la 1.0.0 (build 1) se subió a TestFlight el 27 de diciembre de 2026.
-- Build 2 (desplegado el 27 de diciembre de 2026), a petición del usuario: cobrar, pagar e intercambiar acercando iPhones; tablero clásico con compra, renta, casas, hipotecas, subastas, tarjeta de la cárcel y bancarrota; construir, puntos, ladrón y cambio con el banco en Recursos; ganador de cada partida; emojis de Apple en los recursos, íconos de tipo de juego nuevos, hoja de detective con casillas de 44 puntos que se marcan al tocarlas y la sugerencia escrita en la misma hoja, jugadores en tarjetas (dos columnas donde caben) y el menú "Más" en la columna del Duo. La conexión y los tratos se probaron en Linux, con el Swift oficial y módulos falsos de Apple; **falta compilar en Xcode y probar con 2 iPhones**.
+- Build 2 (desplegado el 27 de diciembre de 2026), a petición del usuario: cobrar, pagar e intercambiar acercando iPhones; tablero clásico con compra, renta, casas, hipotecas, subastas, tarjeta de la cárcel y bancarrota; construir, puntos, ladrón y cambio con el banco en Recursos; ganador de cada partida; emojis de Apple en los recursos, íconos de tipo de juego nuevos, hoja de detective con casillas de 44 puntos que se marcan al tocarlas y la sugerencia escrita en la misma hoja, jugadores en tarjetas (dos columnas donde caben) y el menú "Más" en la columna del Duo. La conexión y los tratos se probaron en Linux, con el Swift oficial y módulos falsos de Apple; compila en Xcode 27 y se subió a TestFlight; **falta probar con 2 iPhones**.
+- Build 3 (desplegado el 27 de diciembre de 2026): en Dinero mandan las propiedades, no las cantidades, y toda transacción se hace acercando los iPhones, también con el banco. Probado en Linux; falta compilarlo en Xcode.
 - El ícono (`ios/icon/igra.svg`): cuatro cuadrantes en colores de fichas, con el cruce curvo: dado con 3 (azul), hexágonos (amarillo), lupa con huella (rojo) y billetes (verde); lo eligió el usuario. Capas de `AppIcon.icon`, de arriba abajo: `pieces` (de cristal, todas del mismo blanco puro) y `quadrants` (plana). Los SVG llevan solo trazos ya girados y con sus huecos, sin `clipPath` ni `transform`. El `icon.json` está escrito a mano, como en Surca; `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia. Falta verlo en el iPhone en sus cuatro modos.
 - Ya están el Bundle ID, el perfil "Igra App Store", la app en App Store Connect y los 4 secretos del repo (los mismos de Surca, con el perfil de Igra; dónde están los originales lo dice el `CLAUDE.md` de Tally). Faltan las 4 propinas.
 - Las traducciones nuevas no las ha revisado un nativo.
@@ -54,13 +55,18 @@ App para iPhone que acompaña juegos de mesa: banco (tipo Monopoly), recursos (t
 - Si falta el permiso de red local, la app lo dice y abre Configuración.
 - Por probar: que NameDrop no se active al acercarlos, que el Duo tenga UWB y si medir la distancia exige el Bluetooth encendido.
 
+- **Toda transacción es acercando los iPhones**; lo pidió el usuario. Con el banco, al iPhone que lleva la partida (`Pitch.to == .bank`), y ahí se acepta: comprar, construir, vender casas, hipotecar (`Job`), la carta de la cárcel y otras cantidades. Los nombres se tocan solo por quien no tiene iPhone, o en "Si no funciona, elige con quién".
+- El iPhone que lleva la partida es el banco: lo suyo con el banco se hace ahí mismo, sin acercar nada.
+- `CloseRows` y `Dealing` son la espera de acercar, en cualquier página; `Tabletop.withdraw(_:)` evita que una página que se va cancele la siguiente.
+
 ## Tablero clásico
 
+- La partida abre con tus propiedades en tarjetas. Tocar una ya espera el iPhone de quien cayó, con la renta calculada; tocar la de otro la paga. Escribir una cantidad es solo "Otra cantidad".
 - Toda partida nueva de Dinero lo lleva: 28 propiedades con precios y rentas de la edición clásica (`estate.rs`). Sin nombres de calles (marca registrada): color y número, y quien lleva la partida les puede cambiar el nombre para siempre.
 - En una partida con tablero, el `resource` de un movimiento es: 0 dinero, 1 a 28 propiedades, 29 tarjeta de la cárcel. Así un trato mezcla todo y se deshace junto.
-- Comprarle al banco lo acepta quien lleva la partida; construir e hipotecar es al momento.
+- Las partidas del build 1 no tienen tablero (`board` en 0): solo mueven dinero.
 - Se construye parejo; una propiedad cuyo color tiene casas no se hipoteca ni cambia de dueño. El 10% al levantar la hipoteca se redondea hacia arriba.
-- Subasta: la abre y la cierra quien lleva la partida, sin reloj; oferta también por quien no tiene iPhone. No se guarda: si se cierra la app, se abre otra vez.
+- Subasta: la abre y la cierra quien lleva la partida, sin reloj; oferta también por quien no tiene iPhone. Quien gana paga acercando su iPhone. No se guarda: si se cierra la app, se abre otra vez.
 
 ## Recursos
 
@@ -123,7 +129,7 @@ cargo bench -p igra-core
 1. ✅ Datos y lógica en Rust.
 2. (Falta probar) Pantallas.
 3. ✅ Ícono, en capas (falta verlo en el iPhone).
-4. (Falta compilar y probar) Pasar dinero entre iPhones, y el tablero clásico.
+4. (Falta probar) Pasar dinero entre iPhones, y el tablero clásico.
 5. Publicar: textos en 9 idiomas, propinas y capturas.
 
 Ideas: nombres de cartas editables (cada edición cambia), más tipos de juego (marcador de puntos).

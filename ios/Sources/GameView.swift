@@ -92,6 +92,7 @@ struct TableView: View {
                 if let robber = table.robber { RobberRows(robber: robber) }
                 let estate = store.estate(game.index)
                 let villages = store.villages(game.index)
+                if let estate { MyPlaces(estate: estate) }
                 Section {
                     if villages != nil {
                         VillageButtons()
@@ -100,14 +101,15 @@ struct TableView: View {
                     }
                 }
                 Section {
+                    // With places, what moves is theirs, not an amount.
                     PlayerCards(
                         players: game.players, has: store.board(game.index).has, resources: game.kind == .resources,
-                        here: table.here, estate: estate, villages: villages, out: table.out
-                    ) { nav.sheet = .transfer(game.index, $0) }
+                        here: table.here, estate: estate, villages: villages, out: table.out,
+                        touch: estate == nil ? { nav.sheet = .transfer(game.index, $0) } : nil)
                 } footer: {
-                    Text("Touch who pays.")
+                    if estate == nil { Text("Touch who pays.") }
                 }
-                if let estate { MyPlaces(estate: estate) }
+                if estate != nil { AllPlaces() }
             }
             // Only here: the other iPhones leave the game, not finish it.
             Section {
@@ -143,6 +145,7 @@ struct GuestView: View {
                 if game.villages != nil {
                     Section { VillageButtons() }
                 } else if !game.out.contains(table.mySeat) {
+                    if let estate = game.estate { MyPlaces(estate: estate) }
                     Section { DealButtons(resources: game.resources, board: game.estate != nil) }
                 }
             } else {
@@ -158,7 +161,7 @@ struct GuestView: View {
                 PlayerCards(players: game.players, has: game.has, resources: game.resources, here: table.here, estate: game.estate,
                     villages: game.villages, out: game.out)
             }
-            if let estate = game.estate, table.connected { MyPlaces(estate: estate) }
+            if game.estate != nil && table.connected { AllPlaces() }
             if !game.resources && table.connected { Section { BankruptButton() } }
         }
         .navigationTitle(Text(verbatim: game.name))

@@ -92,6 +92,16 @@ extension WorkKind {
         }
     }
 
+    /// The same, to write among other words.
+    var words: LocalizedStringResource {
+        switch self {
+        case .build: "Build"
+        case .sell: "Sell a building"
+        case .mortgage: "Mortgage"
+        case .redeem: "Lift the mortgage"
+        }
+    }
+
     /// In the plays of a game.
     var past: LocalizedStringResource {
         switch self {
@@ -183,39 +193,164 @@ struct PlaceRow: View {
                     Text("Mortgaged").foregroundStyle(.secondary)
                 } else {
                     // A utility's depends on the dice.
-                    Text(verbatim: amount).monospacedDigit().foregroundStyle(.secondary)
+                    Text(verbatim: deed.tag(place, price: store.places[Int(place)].price)).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
     }
+}
 
-    private var amount: String {
-        guard deed.owner != nil else { return store.places[Int(place)].price.formatted() }
-        return Site.group(place) == Site.utilities ? "× \(deed.rent.formatted())" : deed.rent.formatted()
+extension DeedInfo {
+    /// Its price while it is for sale, or its rent.
+    func tag(_ place: UInt8, price: UInt32) -> String {
+        guard owner != nil else { return price.formatted() }
+        return Site.group(place) == Site.utilities ? "× \(rent.formatted())" : rent.formatted()
     }
 }
 
-/// What this iPhone's player has on the board, in the game's page.
-struct MyPlaces: View {
+/// A place of this iPhone's player: touched, it charges its rent.
+struct PlaceCard: View {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
+    let place: UInt8
+    let deed: DeedInfo
+
+    var body: some View {
+        Button {
+            nav.sheet = .place(place)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Swatch(place: place)
+                    Spacer(minLength: 8)
+                    Buildings(level: deed.level).font(.caption)
+                }
+                Text(verbatim: Site.name(place, table.placeNames))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                HStack {
+                    if deed.mortgaged {
+                        Text("Mortgaged").foregroundStyle(.secondary)
+                    } else {
+                        Text("Rent").foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(verbatim: deed.tag(place, price: 0)).font(.headline).monospacedDigit()
+                    }
+                }
+                .font(.subheadline)
+                .lineLimit(1)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .contentShape(RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What this iPhone's player has on the board, first in the game's page.
+struct MyPlaces: View {
+    @Environment(Tabletop.self) private var table
     let estate: EstateInfo
 
     var body: some View {
         let mine = estate.places(of: table.mySeat)
         Section {
-            ForEach(mine, id: \.self) { PlaceRow(place: $0, deed: estate.deeds[Int($0)]) }
-            if estate.cards(of: table.mySeat) > 0 { JailRow(count: estate.cards(of: table.mySeat)) }
-            NavigationLink(value: Page.places) {
-                Label("All properties", systemImage: "building.2")
+            if mine.isEmpty {
+                Text("None yet. Buy the one you land on.").foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    ForEach(mine, id: \.self) { PlaceCard(place: $0, deed: estate.deeds[Int($0)]) }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
             }
+            if estate.cards(of: table.mySeat) > 0 { JailRow(count: estate.cards(of: table.mySeat)) }
         } header: {
             Text("Your properties")
         } footer: {
             if !mine.isEmpty { Text("Touch one to charge its rent, build on it or mortgage it.") }
         }
+    }
+}
+
+/// The way to the whole board.
+struct AllPlaces: View {
+    var body: some View {
+        Section {
+            NavigationLink(value: Page.places) {
+                Label("All properties", systemImage: "building.2")
+            }
+        }
+    }
+}
+
+/// What the bank has for sale: touching one buys it. For who has no iPhone,
+/// on the one that keeps the game.
+struct BuyView: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(\.dismiss) private var dismiss
+    @State private var seat: UInt8?
+    @State private var picked: UInt8?
+    @State private var pitch: Pitch?
+
+    var body: some View {
+        let who = seat ?? table.running.first ?? table.mySeat
+        List {
+            if table.running.count > 1 {
+                Section { SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 })) }
+            }
+            if let estate = table.estate {
+                Section {
+                    ForEach(estate.places(of: nil), id: \.self) { place in
+                        row(place, who).disabled(
+                            table.money(who) < store.places[Int(place)].price || table.auction?.place == place)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Buy a property")
+        .closeButton { dismiss() }
+        // The bank is this same iPhone: nothing else asks first.
+        .confirmationDialog(
+            Text(verbatim: picked.map { Site.name($0, table.placeNames) } ?? ""),
+            isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), titleVisibility: .visible,
+            presenting: picked
+        ) { place in
+            Button("Buy") { pitch = offer(place, who) }
+        } message: { place in
+            Text(verbatim: "\(table.name(who)): \(store.places[Int(place)].price.formatted())")
+        }
+        .navigationDestination(isPresented: Binding(get: { pitch != nil }, set: { if !$0 { pitch = nil } })) {
+            if let pitch { WhoPage(pitch: pitch) }
+        }
+    }
+
+    private func row(_ place: UInt8, _ who: UInt8) -> some View {
+        Button {
+            if table.isGuest { pitch = offer(place, who) } else { picked = place }
+        } label: {
+            HStack(spacing: 12) {
+                Swatch(place: place)
+                Text(verbatim: Site.name(place, table.placeNames)).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                Text(store.places[Int(place)].price, format: .number).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func offer(_ place: UInt8, _ who: UInt8) -> Pitch {
+        Pitch(
+            offer: Offer(
+                gets: [Offer.Amount(resource: Thing.place(place), amount: 1)],
+                gives: Offer.money(store.places[Int(place)].price)),
+            to: .bank, by: who == table.mySeat ? .me : .seat(who))
     }
 }
 
@@ -321,6 +456,8 @@ struct PlaceView: View {
             }
         }
         .closeButton { dismiss() }
+        // Its rent, from the moment it opens.
+        .modifier(Dealing(pitch: pitch == nil ? rent : nil))
         .alert("Rename", isPresented: $renaming) {
             TextField("Name", text: $name, prompt: Text(verbatim: Site.usual(place)))
             Button("Save") { store.namePlace(place, name) }
@@ -362,37 +499,51 @@ struct PlaceView: View {
         }
     }
 
+    /// Its owner charges it to whoever comes close; the others pay it to
+    /// them.
+    private var rent: Pitch? {
+        guard let deed = table.estate?.deeds[Int(place)], let owner = deed.owner else { return nil }
+        let amount = Offer.money(isUtility ? deed.rent * dice : deed.rent)
+        guard !amount.isEmpty else { return nil }
+        return table.runs(owner)
+            ? Pitch(offer: Offer(gets: amount), by: owner == table.mySeat ? .me : .seat(owner), rent: place)
+            : Pitch(offer: Offer(gives: amount), to: .seat(owner), rent: place)
+    }
+
     private var deedOnly: [Offer.Amount] { [Offer.Amount(resource: Thing.place(place), amount: 1)] }
 
     @ViewBuilder
     private func owned(_ deed: DeedInfo, _ owner: UInt8) -> some View {
-        let rent = isUtility ? deed.rent * dice : deed.rent
         let runs = table.runs(owner)
-        if rent > 0 {
+        if let rent {
             Section {
                 if isUtility {
                     Picker("Dice", selection: $dice) {
                         ForEach(2...12, id: \.self) { n in Text(n, format: .number).tag(UInt32(n)) }
                     }
                 }
-                Button {
-                    pitch = runs
-                        ? Pitch(offer: Offer(gets: Offer.money(rent)), by: .seat(owner), rent: place)
-                        : Pitch(offer: Offer(gives: Offer.money(rent)), to: .seat(owner), rent: place)
-                } label: {
-                    if runs {
-                        action("Charge rent", Deal.request.icon, rent)
-                    } else {
-                        action("Pay rent", Deal.pay.icon, rent)
-                    }
+                LabeledContent(runs ? charge : pay) {
+                    Text(verbatim: table.text(runs ? rent.offer.gets : rent.offer.gives))
+                        .font(.largeTitle.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.primary)
                 }
             }
+            CloseRows(pitch: rent)
         }
         if runs && !deed.can.isEmpty {
             Section {
                 ForEach(deed.can, id: \.self) { work in
                     Button {
-                        table.act(.work(place: place, work: work), for: owner)
+                        if table.isGuest {
+                            let money = Offer.money(work.amount(info))
+                            pitch = Pitch(
+                                offer: work.pays ? Offer(gets: money) : Offer(gives: money), to: .bank,
+                                job: Job(place: place, work: work))
+                        } else {
+                            // The bank is this same iPhone.
+                            table.act(.work(place: place, work: work), for: owner)
+                        }
                     } label: {
                         action(work.title, work.icon, work.amount(info), gets: work.pays)
                     }
@@ -403,6 +554,9 @@ struct PlaceView: View {
             }
         }
     }
+
+    private let charge: LocalizedStringKey = "Charge rent"
+    private let pay: LocalizedStringKey = "Pay rent"
 
     /// With the money at the end: + if the owner gets it from the bank.
     private func action(_ title: LocalizedStringKey, _ icon: String, _ amount: UInt32, gets: Bool = false) -> some View {
@@ -505,6 +659,7 @@ struct JailView: View {
 /// bids too for the players without one, and says when it is sold.
 struct AuctionRows: View {
     @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
     let auction: Auction
     @State private var other: UInt8?
 
@@ -547,7 +702,7 @@ struct AuctionRows: View {
                 }
             }
             if !table.isGuest {
-                Button { table.sell() } label: { Text("Sold").frame(maxWidth: .infinity) }
+                Button(action: sell) { Text("Sold").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(.green)
@@ -555,5 +710,15 @@ struct AuctionRows: View {
                 Button("Cancel auction", role: .destructive) { table.stopAuction() }
             }
         }
+    }
+
+    /// Who bid the most pays bringing their iPhone close, if they have one.
+    private func sell() {
+        guard let by = auction.by, by != table.mySeat, table.here.contains(by) else { return table.sell() }
+        nav.sheet = .pitch(Pitch(
+            offer: Offer(
+                gets: Offer.money(auction.amount),
+                gives: [Offer.Amount(resource: Thing.place(auction.place), amount: 1)]),
+            to: .seat(by), by: .bank))
     }
 }

@@ -44,6 +44,10 @@ enum Sheet: Identifiable, Hashable {
     /// A place of the board, and its cards to get out of jail.
     case place(UInt8)
     case jail
+    /// What the bank has for sale.
+    case buy
+    /// Something ready to propose, as an auction's end.
+    case pitch(Pitch)
     /// What is done with resources.
     case take, build, swap, robber
     case discard(UInt8)
@@ -547,6 +551,7 @@ extension View {
 }
 
 struct SheetView: View {
+    @Environment(Nav.self) private var nav
     let sheet: Sheet
 
     var body: some View {
@@ -558,6 +563,8 @@ struct SheetView: View {
             case .deal(let deal): DealForm(deal: deal)
             case .place(let place): PlaceView(place: place)
             case .jail: JailView()
+            case .buy: BuyView()
+            case .pitch(let pitch): WhoPage(pitch: pitch).closeButton { nav.sheet = nil }
             case .take: TakeView()
             case .build: BuildView()
             case .swap: SwapView()

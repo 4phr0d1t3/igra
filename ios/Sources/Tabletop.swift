@@ -21,6 +21,12 @@ struct Offer: Codable, Hashable {
     static func money(_ amount: UInt32) -> [Amount] { amount > 0 ? [Amount(resource: 0, amount: amount)] : [] }
 }
 
+/// What an owner does with a place, and the bank pays or charges.
+struct Job: Codable, Hashable {
+    var place: UInt8
+    var work: WorkKind
+}
+
 /// An offer on its way: whose it is, and for whom.
 struct Pitch: Hashable {
     enum Target: Hashable {
@@ -43,6 +49,8 @@ struct Pitch: Hashable {
     var by = Side.me
     /// The place it is the rent of.
     var rent: UInt8?
+    /// What the money of the offer is for, with the bank.
+    var job: Job?
 }
 
 /// How a proposal ended.
@@ -61,6 +69,7 @@ struct Question: Codable, Equatable, Identifiable {
     let with: UInt8?
     let offer: Offer
     var rent: UInt8?
+    var job: Job?
 }
 
 /// A place the bank sells to who bids the most.
@@ -137,7 +146,7 @@ enum Message: Codable {
     /// Tells this iPhone apart, now and the next time it connects.
     case hello(phone: String)
     case sit(seat: UInt8)
-    case ask(id: UUID, with: UInt8?, offer: Offer, rent: UInt8?)
+    case ask(id: UUID, with: UInt8?, offer: Offer, rent: UInt8?, job: Job?)
     case withdraw(id: UUID)
     case answer(id: UUID, yes: Bool)
     case act(id: UUID, act: Act)
@@ -234,6 +243,8 @@ final class Tabletop: NSObject {
     @ObservationIgnored private var feelers: [UInt8: Feeler] = [:]
     /// What is proposed to whoever comes close.
     @ObservationIgnored private var ready: Pitch?
+    /// The last one proposed, or ready to be.
+    @ObservationIgnored private var latest: Pitch?
 
     init(store: Store, defaults: UserDefaults = .standard) {
         self.store = store
@@ -299,7 +310,8 @@ final class Tabletop: NSObject {
         guard seat != mySeat else { return false }
         switch to {
         case .anyone: return true
-        case .bank: return false
+        // The bank is the iPhone that keeps the game.
+        case .bank: return isGuest && seat == 0
         case .seat(let only): return seat == only
         }
     }
@@ -326,7 +338,7 @@ final class Tabletop: NSObject {
     func pause() {
         guard awake else { return }
         awake = false
-        ready = nil
+        // What is ready to be proposed stays: its page is still open.
         for feeler in feelers.values { feeler.session.invalidate() }
         feelers = [:]
         dropGuests()
@@ -486,8 +498,8 @@ final class Tabletop: NSObject {
         }
         guard let by = link.seat else { return }
         switch message {
-        case .ask(let id, let with, let offer, let rent):
-            weigh(Question(id: id, by: by, with: with, offer: offer, rent: rent))
+        case .ask(let id, let with, let offer, let rent, let job):
+            weigh(Question(id: id, by: by, with: with, offer: offer, rent: rent, job: job))
         case .withdraw(let id):
             if let q = pending[id], q.by == by { withdraw(q) }
         case .answer(let id, let yes):
@@ -526,7 +538,7 @@ final class Tabletop: NSObject {
             return
         }
         if let other = pending.values.first(where: { $0.by == q.with && $0.with == q.by }) {
-            guard other.offer == q.offer.mirrored else {
+            guard other.offer == q.offer.mirrored, other.job == nil, q.job == nil else {
                 // Two different deals at once would both be done.
                 tell(q.by, q.id, .crossed)
                 return
@@ -562,6 +574,10 @@ final class Tabletop: NSObject {
 
     private func make(_ q: Question) -> Outcome {
         guard let game = kept else { return .lost }
+        if let job = q.job {
+            guard let by = q.by, q.with == nil else { return .notAllowed }
+            return perform(.work(place: job.place, work: job.work), by)
+        }
         func party(_ seat: UInt8?) -> Party { seat.map { .player(seat: $0) } ?? .bank }
         let (by, with) = (party(q.by), party(q.with))
         return store.make(
@@ -624,6 +640,7 @@ final class Tabletop: NSObject {
     func sit(_ seat: UInt8) { line?.send(.sit(seat: seat)) }
 
     func leave() {
+        withdraw()
         joined = nil
         defaults.removeObject(forKey: "joined")
         hangUp()
@@ -670,7 +687,8 @@ final class Tabletop: NSObject {
         joining = nil
         offered = nil
         if store.current == nil && joined != nil {
-            stopFeeling()
+            // What is ready to be proposed goes on once it is back.
+            for seat in feelers.keys { stopFeeler(seat) }
             forgetQuestions()
             loseProposal()
         }
@@ -728,12 +746,13 @@ final class Tabletop: NSObject {
 
     func propose(_ pitch: Pitch, with seat: UInt8?) {
         stopFeeling()
+        latest = pitch
         let q = Question(
-            id: UUID(), by: side(pitch.by), with: seat, offer: pitch.offer, rent: pitch.rent)
+            id: UUID(), by: side(pitch.by), with: seat, offer: pitch.offer, rent: pitch.rent, job: pitch.job)
         proposal = Proposal(id: q.id, with: seat, outcome: nil)
         if !isGuest {
             weigh(q)
-        } else if line?.send(.ask(id: q.id, with: seat, offer: q.offer, rent: q.rent)) != true {
+        } else if line?.send(.ask(id: q.id, with: seat, offer: q.offer, rent: q.rent, job: q.job)) != true {
             proposal?.outcome = .lost
         }
     }
@@ -749,6 +768,13 @@ final class Tabletop: NSObject {
             }
         }
         proposal = nil
+        latest = nil
+    }
+
+    /// The same, unless another one took its place: a page may leave the
+    /// screen once the next one is ready.
+    func withdraw(_ pitch: Pitch) {
+        if latest == pitch { withdraw() }
     }
 
     func answer(_ q: Question, _ yes: Bool) {
@@ -922,8 +948,10 @@ final class Tabletop: NSObject {
 
     /// Proposes it to the first iPhone brought close.
     func feel(_ pitch: Pitch) {
-        stopFeeling()
+        guard ready != pitch else { return }
+        withdraw()
         ready = pitch
+        latest = pitch
         feelWhoIsMissing()
     }
 
@@ -997,7 +1025,7 @@ final class Tabletop: NSObject {
         guard distance < Self.close, let pitch = ready,
               let seat = feelers.first(where: { $0.value.session === session && $0.value.asking })?.key
         else { return }
-        propose(pitch, with: seat)
+        propose(pitch, with: pitch.to == .bank ? nil : seat)
     }
 
     /// The other iPhone stopped measuring, or went out of reach.

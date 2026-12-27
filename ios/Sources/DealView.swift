@@ -3,49 +3,37 @@ import UIKit
 
 /// What a player can propose to another one, or to the bank.
 enum Deal: Hashable {
-    /// Money: from the other one, or to them.
-    case request, pay
-    /// Resources, both ways.
+    /// Money that is not of a place, one way or the other.
+    case amount
+    /// Resources, or what is on the board, both ways.
     case trade
 
-    var title: LocalizedStringKey {
-        switch self {
-        case .request: "Request"
-        case .pay: "Pay"
-        case .trade: "Trade"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .request: "arrow.down.left"
-        case .pay: "arrow.up.right"
-        case .trade: "arrow.left.arrow.right"
-        }
-    }
+    var title: LocalizedStringKey { self == .amount ? "Another amount" : "Trade" }
+    var icon: String { self == .amount ? "banknote" : "arrow.left.arrow.right" }
 }
 
-/// The buttons over the players: what this iPhone's player can do.
+/// What this iPhone's player can do in a game of money: buying first, where
+/// there is a board, and writing an amount last. Resources without what is
+/// built only trade.
 struct DealButtons: View {
     let resources: Bool
     let board: Bool
 
     var body: some View {
         VStack(spacing: 12) {
-            if !resources {
-                HStack(spacing: 12) {
-                    button(.request)
-                    button(.pay)
-                }
+            if board { SheetButton(sheet: .buy, title: "Buy a property", icon: "cart", main: true) }
+            HStack(spacing: 12) {
+                if resources || board { button(.trade) }
+                if !resources { button(.amount) }
             }
-            if resources || board { button(.trade) }
         }
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
     }
+
     private func button(_ deal: Deal) -> some View {
-        SheetButton(sheet: .deal(deal), title: deal.title, icon: deal.icon, main: true)
+        SheetButton(sheet: .deal(deal), title: deal.title, icon: deal.icon, main: !board)
     }
 }
 
@@ -78,7 +66,7 @@ struct SheetButton: View {
     }
 }
 
-/// First how much, then with whom. On the classic board, a trade is of money,
+/// First what, then with whom. On the classic board, a trade is of money,
 /// places and cards with one player, who is chosen first: what can be asked
 /// for is theirs.
 struct DealForm: View {
@@ -87,6 +75,8 @@ struct DealForm: View {
     let deal: Deal
 
     @State private var amount: UInt32?
+    @State private var paying = false
+    @State private var withBank = false
     @State private var gets = [UInt32](repeating: 0, count: Resource.icons.count)
     @State private var gives = [UInt32](repeating: 0, count: Resource.icons.count)
     @State private var other: UInt8?
@@ -112,8 +102,10 @@ struct DealForm: View {
 
     private var pitch: Pitch {
         switch deal {
-        case .request: Pitch(offer: Offer(gets: Offer.money(amount ?? 0)))
-        case .pay: Pitch(offer: Offer(gives: Offer.money(amount ?? 0)))
+        case .amount:
+            Pitch(
+                offer: paying ? Offer(gives: Offer.money(amount ?? 0)) : Offer(gets: Offer.money(amount ?? 0)),
+                to: withBank ? .bank : .anyone)
         case .trade where trades:
             Pitch(offer: Offer(gets: theirs.amounts, gives: mine.amounts), to: .seat(partner))
         case .trade: Pitch(offer: Offer(gets: Offer.amounts(gets), gives: Offer.amounts(gives)))
@@ -142,6 +134,17 @@ struct DealForm: View {
                 steppers("You get", $gets, other: $gives)
                 steppers("You give", $gives, other: $gets)
             } else {
+                Section {
+                    Picker("What", selection: $paying) {
+                        Text("Request").tag(false)
+                        Text("Pay").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("With", selection: $withBank) {
+                        Text("A player").tag(false)
+                        Text("Bank").tag(true)
+                    }
+                }
                 Section {
                     TextField("Amount", value: $amount, format: .number)
                         .keyboardType(.numberPad)
@@ -219,74 +222,123 @@ struct DealForm: View {
     }
 }
 
-/// With whom: the iPhone brought close, or a name touched. Then it waits for
-/// the answer.
+/// What is proposed, and with whom.
 struct WhoPage: View {
     @Environment(Tabletop.self) private var table
-    @Environment(Nav.self) private var nav
     let pitch: Pitch
 
     var body: some View {
-        let close = table.canFeel(pitch.to)
         List {
             Section {
                 OfferRows(offer: pitch.offer, by: pitch.by)
                 if let rent = pitch.rent {
                     LabeledContent("Rent") { Text(verbatim: Site.name(rent, table.placeNames)) }
                 }
-            }
-            if let proposal = table.proposal {
-                Section { state(proposal) }
-            } else {
-                if close {
-                    Section {
-                        VStack(spacing: 12) {
-                            Image(systemName: "iphone.radiowaves.left.and.right")
-                                .font(.system(size: 52))
-                                .foregroundStyle(.tint)
-                                .symbolEffect(.pulse)
-                            Text("Bring your iPhone close to the other player's.")
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                    }
-                }
-                Section(choose(close)) {
-                    // Rent is between players.
-                    if pitch.to == .anyone && pitch.by != .bank && pitch.rent == nil { who(nil) }
-                    ForEach(seats, id: \.self) { who($0) }
+                if let job = pitch.job {
+                    LabeledContent(job.work.title) { Text(verbatim: Site.name(job.place, table.placeNames)) }
                 }
             }
+            CloseRows(pitch: pitch)
         }
+        .modifier(Dealing(pitch: pitch))
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: start)
-        .onDisappear { table.withdraw() }
-        .onChange(of: table.proposal?.outcome) { _, now in
-            guard now == .done else { return }
-            Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                nav.sheet = nil
-            }
-        }
-        .sensoryFeedback(.impact, trigger: table.proposal?.id) { _, now in now != nil }
-        .sensoryFeedback(.success, trigger: table.proposal?.outcome) { _, now in now == .done }
     }
 
     private var title: LocalizedStringKey { pitch.to == .bank ? "Bank" : "With whom?" }
+}
 
-    private func choose(_ close: Bool) -> LocalizedStringKey { close ? "Or choose who" : "Choose who" }
+/// While `pitch` is on screen, the first iPhone brought close gets it.
+struct Dealing: ViewModifier {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    /// None while there is nothing to propose.
+    let pitch: Pitch?
 
-    /// With the bank there is nobody to choose.
-    private func start() {
-        if pitch.to == .bank { table.propose(pitch, with: nil) } else { table.feel(pitch) }
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if let pitch { table.start(pitch) } }
+            .onDisappear { if let pitch { table.withdraw(pitch) } }
+            .onChange(of: pitch) { old, now in
+                if let now { table.start(now) } else if let old { table.withdraw(old) }
+            }
+            .onChange(of: table.proposal?.outcome) { _, now in
+                guard now == .done, pitch != nil else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    nav.sheet = nil
+                }
+            }
+            .sensoryFeedback(.impact, trigger: table.proposal?.id) { _, now in pitch != nil && now != nil }
+            .sensoryFeedback(.success, trigger: table.proposal?.outcome) { _, now in pitch != nil && now == .done }
+    }
+}
+
+extension Tabletop {
+    /// Waits for the other iPhone to come close. With the bank there is
+    /// nobody to choose: where it can't be felt, it is asked at once.
+    func start(_ pitch: Pitch) {
+        if pitch.to == .bank && !canFeel(.bank) { propose(pitch, with: nil) } else { feel(pitch) }
+    }
+}
+
+/// Says to bring the iPhones close, and then how it goes. A name is touched
+/// only for who has no iPhone here, or if this one can't measure distances.
+struct CloseRows: View {
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let pitch: Pitch
+
+    var body: some View {
+        if let proposal = table.proposal {
+            Section { state(proposal) }
+        } else {
+            let close = table.canFeel(pitch.to)
+            let felt = close ? targets.filter(isHere) : []
+            let named = targets.filter { !felt.contains($0) }
+            if close {
+                Section {
+                    VStack(spacing: 12) {
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                            .font(.system(size: 52))
+                            .foregroundStyle(.tint)
+                            .symbolEffect(.pulse)
+                        Text(pitch.to == .bank ? bank : player)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    DisclosureGroup("If it doesn't work, choose who") {
+                        ForEach(felt, id: \.self) { who($0) }
+                    }
+                }
+            }
+            if !named.isEmpty {
+                Section(close ? without : choose) {
+                    ForEach(named, id: \.self) { who($0) }
+                }
+            }
+        }
     }
 
-    private var seats: [UInt8] {
-        if case .seat(let only) = pitch.to { return [only] }
-        return table.playing.filter { $0 != table.side(pitch.by) }
+    private let bank: LocalizedStringKey = "Bring your iPhone close to the bank's: the one that keeps the game."
+    private let player: LocalizedStringKey = "Bring your iPhone close to the other player's."
+    private let without: LocalizedStringKey = "Without an iPhone"
+    private let choose: LocalizedStringKey = "Choose who"
+
+    /// Who it can be with. No seat is the bank.
+    private var targets: [UInt8?] {
+        switch pitch.to {
+        case .bank: return [nil]
+        case .seat(let only): return [only]
+        case .anyone:
+            let seats: [UInt8?] = table.playing.filter { $0 != table.side(pitch.by) }
+            // A game of resources where nobody builds has no other way.
+            return table.resources && table.villages == nil ? [nil] + seats : seats
+        }
     }
+
+    private func isHere(_ seat: UInt8?) -> Bool { seat.map(table.here.contains) ?? (pitch.to == .bank) }
 
     private func who(_ seat: UInt8?) -> some View {
         Button {
@@ -308,7 +360,7 @@ struct WhoPage: View {
                 ProgressView()
                 Text("Waiting for \(table.name(proposal.with))…")
             }
-            Button("Cancel", role: .cancel) { if pitch.to == .bank { nav.sheet = nil } else { again() } }
+            Button("Cancel", role: .cancel) { if pitch.to == .bank && !table.canFeel(.bank) { nav.sheet = nil } else { again() } }
         case .done?:
             Label {
                 Text("Done").font(.headline)
@@ -335,7 +387,7 @@ struct WhoPage: View {
 
     private func again() {
         table.withdraw()
-        start()
+        table.start(pitch)
     }
 }
 
@@ -403,6 +455,7 @@ struct QuestionAlert: ViewModifier {
     private func lines(_ q: Question) -> String {
         let (by, with) = (table.name(q.by), table.name(q.with))
         var lines: [String] = []
+        if let job = q.job { lines.append("\(String(localized: job.work.words)): \(Site.name(job.place, table.placeNames))") }
         if let rent = q.rent { lines.append(String(localized: "Rent: \(Site.name(rent, table.placeNames))")) }
         if !q.offer.gives.isEmpty { lines.append("\(by) → \(with): \(table.text(q.offer.gives))") }
         if !q.offer.gets.isEmpty { lines.append("\(with) → \(by): \(table.text(q.offer.gets))") }
