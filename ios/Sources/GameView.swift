@@ -165,9 +165,16 @@ struct TableView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !draft.isEmpty { SuggestionBar(game: game, draft: $draft) }
+            // Only the bar: the sheet stays still.
+            Group {
+                if !draft.isEmpty {
+                    SuggestionBar(game: game, draft: $draft)
+                } else if game.kind == .detective {
+                    SheetBar(game: game)
+                }
+            }
+            .animation(.default, value: draft.isEmpty)
         }
-        .animation(.default, value: draft.isEmpty)
         // Whose turn it should be, until the user says otherwise.
         .onChange(of: draft.isEmpty) { _, empty in
             if !empty { draft.asker = store.nextAsker(game) }

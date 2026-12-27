@@ -24,13 +24,15 @@ struct CardRows: View {
 
     var body: some View {
         if let sheet = store.sheet(game.index, plays: plays) {
-            if sheet.conflict {
+            // While it is written, `SheetBar` says it: what came and went over
+            // the sheet moved the squares under the finger.
+            if draft == nil && sheet.conflict {
                 Section {
                     Label("Something doesn't add up: check the last things you wrote.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 }
             }
-            if sheet.solution.contains(where: { $0 != nil }) {
+            if draft == nil && sheet.solution.contains(where: { $0 != nil }) {
                 Section("Solution") {
                     ForEach(sheet.solution.compactMap { $0 }, id: \.self) { card in
                         Label {
@@ -39,12 +41,6 @@ struct CardRows: View {
                             Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
                         }
                     }
-                }
-            }
-            if draft != nil && store.plays(game.index).isEmpty {
-                Section {
-                } footer: {
-                    Text("Touch the names of the three cards someone asks for, and then who showed one. Touch a square to mark it.")
                 }
             }
             ForEach(Card.groups, id: \.cards) { group in
@@ -124,29 +120,26 @@ struct CardRows: View {
 
     /// In the row of a card of the user's, whom they showed it to. Nobody
     /// else can have it: there is nothing to mark.
-    @ViewBuilder
     private func eyes(_ squares: [Square]) -> some View {
-        // Under the name, only if there is any.
-        if width != nil || squares.contains(where: \.seen) {
-            HStack(spacing: 4) {
-                ForEach(others, id: \.self) { seat in
-                    let seen = squares[Int(seat)].seen
-                    Image(systemName: "eye.fill")
-                        .font(.footnote)
-                        .opacity(seen ? 1 : 0)
-                        .accessibilityLabel(Text(verbatim: game.name(seat)))
-                        .accessibilityValue(Text("You showed them this card"))
-                        .accessibilityHidden(!seen)
-                        .column(width)
-                }
-                // The column of the hidden ones.
-                Color.clear.frame(height: 1).column(width)
+        HStack(spacing: 4) {
+            ForEach(others, id: \.self) { seat in
+                let seen = squares[Int(seat)].seen
+                Image(systemName: "eye.fill")
+                    .font(.footnote)
+                    .opacity(seen ? 1 : 0)
+                    .accessibilityLabel(Text(verbatim: game.name(seat)))
+                    .accessibilityValue(Text("You showed them this card"))
+                    .accessibilityHidden(!seen)
+                    .column(width)
             }
-            // Beside the name the line goes on, under the eyes.
-            .offset(y: width == nil ? 0 : -12)
-            .frame(height: width == nil ? 28 : Self.square)
-            .overlay { if width != nil { line.padding(.leading, -4) } }
+            // The column of the hidden ones.
+            Color.clear.frame(height: 1).column(width)
         }
+        // Beside the name the line goes on, under the eyes. Under it, their
+        // place is kept: the rows do not move when one comes.
+        .offset(y: width == nil ? -4 : -12)
+        .frame(height: width == nil ? 20 : Self.square)
+        .overlay { if width != nil { line.padding(.leading, -4) } }
     }
 
     /// Crosses out a card of the user's.
@@ -308,6 +301,52 @@ struct SuggestionDraft {
         case .seat(let seat): who = seat
         }
         return SuggestionInput(asker: asker, suspect: suspect, weapon: weapon, room: room, shower: who, shown: shown)
+    }
+}
+
+/// Under the sheet, always there while nothing is asked: how to begin, that
+/// something is wrong, or the hidden cards found so far.
+struct SheetBar: View {
+    @Environment(Store.self) private var store
+    let game: GameInfo
+
+    var body: some View {
+        Group {
+            if store.plays(game.index).isEmpty {
+                Text("Touch the names of the three cards someone asks for, and then who showed one. Touch a square to mark it.")
+                    .foregroundStyle(.secondary)
+            } else if let sheet = store.sheet(game.index, plays: nil) {
+                if sheet.conflict {
+                    Label("Something doesn't add up: check the last things you wrote.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                } else {
+                    solution(sheet.solution)
+                }
+            }
+        }
+        .font(.subheadline)
+        .lineLimit(3)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(.bar)
+    }
+
+    private func solution(_ cards: [UInt8?]) -> some View {
+        HStack(spacing: 12) {
+            Label {
+                Text("Solution")
+            } icon: {
+                Image(systemName: "checkmark.seal.fill")
+                    .foregroundStyle(cards.contains(nil) ? Color.secondary : Color.green)
+            }
+            Spacer(minLength: 0)
+            // One of each group, in the sheet's order.
+            Text(verbatim: cards.map { $0.map(Card.name) ?? "—" }.joined(separator: " · "))
+                .fontWeight(.semibold)
+                .lineLimit(1)
+        }
     }
 }
 
