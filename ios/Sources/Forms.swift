@@ -60,8 +60,11 @@ private struct FormButtons: ViewModifier {
 /// Starts a game of that kind: who plays and with what.
 struct NewGameForm: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
     let kind: GameKind
+    /// Set up on another iPhone: only this player's cards are left.
+    var given: Setup?
 
     private struct Entry: Identifiable {
         let id = UUID()
@@ -77,7 +80,11 @@ struct NewGameForm: View {
     /// evenly.
     @State private var extra: Set<UUID> = []
     /// Those left over stay in the rooms of the board; as it was last time.
-    @AppStorage("leftInRooms") private var inRooms = true
+    @AppStorage("leftInRooms") private var last = true
+
+    private var inRooms: Bool { given?.inRooms ?? last }
+    /// The seats with one card more, if the other iPhone knows them.
+    private var more: [UInt8] { given?.more ?? [] }
 
     /// How many are left once everyone has the same.
     private var left: Int { kind == .detective && !players.isEmpty ? 18 % players.count : 0 }
@@ -85,53 +92,36 @@ struct NewGameForm: View {
     /// How many cards a player can get: 18 dealt as evenly as they go.
     private var fits: ClosedRange<Int> {
         let n = max(players.count, 1)
+        if !more.isEmpty {
+            let mine = 18 / n + (more.contains(0) ? 1 : 0)
+            return mine...mine
+        }
         return (18 / n)...(inRooms ? 18 / n : (18 + n - 1) / n)
     }
 
     /// How many of the others got one card more, once the user's hand is in.
     private var extras: Int {
-        guard kind == .detective, !inRooms, fits.contains(hand.count) else { return 0 }
+        guard kind == .detective, !inRooms, more.isEmpty, fits.contains(hand.count) else { return 0 }
         let more = 18 % players.count
         return hand.count > fits.lowerBound ? more - 1 : more
     }
 
     /// Their seats, those still there.
     private var extraSeats: [UInt8] {
-        extras == 0 ? [] : players.indices.dropFirst().filter { extra.contains(players[$0].id) }.map { UInt8($0) }
+        if !more.isEmpty { return more.filter { $0 > 0 } }
+        return extras == 0 ? [] : players.indices.dropFirst().filter { extra.contains(players[$0].id) }.map { UInt8($0) }
     }
 
     private var ready: Bool {
         (kind.fewest...kind.most).contains(players.count)
             && players.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
             && (kind != .detective || fits.contains(hand.count))
-            && (extraSeats.isEmpty || extraSeats.count == extras)
+            && (!more.isEmpty || extraSeats.isEmpty || extraSeats.count == extras)
     }
 
     var body: some View {
         Form {
-            Section {
-                ForEach($players) { $player in
-                    HStack(spacing: 12) {
-                        if player.look > 0 {
-                            LookPicker(kind: kind, look: Binding(get: { player.look }, set: { wear($0, player.id) }))
-                        }
-                        TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
-                            .textContentType(.givenName)
-                    }
-                }
-                .onDelete { if players.count - $0.count >= kind.fewest { players.remove(atOffsets: $0) } }
-                .onMove { players.move(fromOffsets: $0, toOffset: $1) }
-                if players.count < kind.most {
-                    Button("Add player", systemImage: "plus") {
-                        players.append(Entry())
-                        dress()
-                    }
-                }
-            } header: {
-                Text("Players")
-            } footer: {
-                Text("You first, then the rest in turn order.")
-            }
+            if given == nil { people }
             if kind == .money {
                 Section {
                     LabeledContent("Money to start") {
@@ -142,22 +132,7 @@ struct NewGameForm: View {
                 }
             }
             if kind == .detective {
-                if left > 0 {
-                    Section {
-                        Picker("Cards left over", selection: $inRooms) {
-                            Text("In the rooms").tag(true)
-                            Text("Dealt").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                    } header: {
-                        Text("Cards left over")
-                    } footer: {
-                        // Both are said, so that nothing moves.
-                        Text("\(left) are left over. In the rooms, only who goes in sees them. Dealt, some players have one card more.")
-                    }
-                }
+                if left > 0 && given == nil { leftOver }
                 Section {
                     LabeledContent("Cards in hand") {
                         // "2/6", or "2/4–5" if some get one more.
@@ -216,13 +191,63 @@ struct NewGameForm: View {
                 hand: Data(hand.sorted()),
                 extra: Data(extraSeats),
                 board: kind != .detective || inRooms)
-            if store.add(game) { dismiss() }
+            if given == nil ? store.add(game) : table.copy(game) { dismiss() }
+        }
+    }
+
+    private var people: some View {
+        Section {
+            ForEach($players) { $player in
+                HStack(spacing: 12) {
+                    if player.look > 0 {
+                        LookPicker(kind: kind, look: Binding(get: { player.look }, set: { wear($0, player.id) }))
+                    }
+                    TextField("Player", text: $player.name, prompt: Text(player.id == players.first?.id ? "You" : "Player"))
+                        .textContentType(.givenName)
+                }
+            }
+            .onDelete { if players.count - $0.count >= kind.fewest { players.remove(atOffsets: $0) } }
+            .onMove { players.move(fromOffsets: $0, toOffset: $1) }
+            if players.count < kind.most {
+                Button("Add player", systemImage: "plus") {
+                    players.append(Entry())
+                    dress()
+                }
+            }
+        } header: {
+            Text("Players")
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("You first, then the rest in turn order.")
+                if kind == .detective { Text(GameMenu.join) }
+            }
+        }
+    }
+
+    private var leftOver: some View {
+        Section {
+            Picker("Cards left over", selection: $last) {
+                Text("In the rooms").tag(true)
+                Text("Dealt").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        } header: {
+            Text("Cards left over")
+        } footer: {
+            // Both are said, so that nothing moves.
+            Text("\(left) are left over. In the rooms, only who goes in sees them. Dealt, some players have one card more.")
         }
     }
 
     /// The same people as last time, each with what they had in the last
     /// game of this kind.
     private func remember() {
+        if let given {
+            players = zip(given.players, given.looks).map { Entry(name: $0, look: $1) }
+            return
+        }
         if let last = store.games.first {
             players = last.players.prefix(kind.most).map { Entry(name: $0) }
             while players.count < kind.fewest { players.append(Entry()) }

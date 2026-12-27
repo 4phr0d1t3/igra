@@ -99,6 +99,9 @@ struct GamePicker: View {
 
 /// The rest of what can be done with the game going on.
 struct GameMenu: View {
+    static let join: LocalizedStringKey =
+        "To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one."
+
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     let game: GameInfo
@@ -157,17 +160,19 @@ struct TableView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if bare { Text("Touch who pays.") } else { Text(table.others.contains(where: table.running.contains) ? PlayerPage.bankHint : PlayerPage.hint) }
                         if table.here.count == 1 {
-                            Text("To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one.")
+                            Text(GameMenu.join)
                         }
                     }
                 }
                 if estate != nil { AllPlaces() }
-                if table.denied { Section { DeniedRows() } }
             }
+            if table.denied { Section { DeniedRows() } }
             // Only here: the other iPhones leave the game, not finish it.
             Section {
                 if game.kind == .money { BankruptButton() }
                 Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
+            } footer: {
+                if game.kind == .detective && table.hosting == game.started { Text(GameMenu.join) }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

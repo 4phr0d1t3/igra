@@ -685,10 +685,39 @@ struct KnockAlert: ViewModifier {
 struct JoinView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
+    /// Who they touched, until the other iPhone says the name is theirs.
+    @State private var chosen: UInt8?
+    /// A detective's game, once its player is known: their cards are left.
+    @State private var mine: Setup?
 
     var body: some View {
+        if let mine {
+            NewGameForm(kind: .detective, given: mine)
+        } else {
+            search
+        }
+    }
+
+    private var search: some View {
         List {
-            if let game = table.offered {
+            if let setup = table.setup {
+                Section("Who are you?") {
+                    ForEach(setup.players.indices.dropFirst(), id: \.self) { i in
+                        Button {
+                            chosen = UInt8(i)
+                            if setup.seat == chosen { settle(setup) } else { table.sit(UInt8(i)) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                if setup.looks.indices.contains(i), setup.looks[i] > 0 {
+                                    LookBadge(kind: .detective, look: setup.looks[i], size: 28)
+                                }
+                                Text(verbatim: setup.players[i])
+                            }
+                        }
+                        .disabled(setup.taken.contains(UInt8(i)))
+                    }
+                }
+            } else if let game = table.offered {
                 Section("Who are you?") {
                     ForEach(game.players.indices.dropFirst(), id: \.self) { i in
                         Button { table.sit(UInt8(i)) } label: { Text(verbatim: game.players[i]) }
@@ -704,7 +733,7 @@ struct JoinView: View {
                                 LabeledContent {
                                     if table.joining == game.game { Image(systemName: "checkmark") }
                                 } label: {
-                                    Text((game.resources ? GameKind.resources : .money).title)
+                                    Text(game.kind.title)
                                     Text(Date(timeIntervalSince1970: TimeInterval(game.game)), format: .dateTime.hour().minute())
                                 }
                             }
@@ -719,9 +748,17 @@ struct JoinView: View {
         .onAppear { table.look() }
         .onDisappear { table.stopLooking() }
         .onChange(of: table.joined?.id) { _, now in if now != nil { dismiss() } }
-        .sensoryFeedback(.success, trigger: table.offered?.id) { _, now in now != nil }
+        .onChange(of: table.setup) { _, now in if let now, now.seat != nil, now.seat == chosen { settle(now) } }
+        .sensoryFeedback(.success, trigger: table.offered?.id ?? table.setup?.id) { _, now in now != nil }
         .navigationTitle("Join a game")
         .closeButton { dismiss() }
+    }
+
+    /// Nothing else is needed from the other iPhone.
+    private func settle(_ setup: Setup) {
+        guard let seat = setup.seat else { return }
+        mine = setup.seen(by: seat)
+        table.stopLooking()
     }
 
     @ViewBuilder

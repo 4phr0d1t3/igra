@@ -9,7 +9,7 @@ enum Radio {
     /// Also in Info.plist (NSBonjourServices).
     static let service = "_igra._tcp"
     /// Goes up when the messages change: other versions are not listed.
-    static let version = "6"
+    static let version = "7"
 
     static var parameters: NWParameters {
         let tcp = NWProtocolTCP.Options()
@@ -37,19 +37,29 @@ struct Found: Identifiable {
     let id: NWEndpoint
     /// When it started: enough to know it again.
     let game: Int64
-    /// Of resources, or else of money.
-    let resources: Bool
+    let kind: GameKind
+}
+
+extension GameKind {
+    /// What the iPhones call it to each other.
+    fileprivate var word: String {
+        switch self {
+        case .money: "money"
+        case .resources: "resources"
+        case .detective: "detective"
+        }
+    }
 }
 
 /// Lets other iPhones find a game and open a wire to this one.
 final class Beacon {
     private var listener: NWListener?
 
-    init(game: Int64, resources: Bool, denied: @escaping (Bool) -> Void, arrived: @escaping (Wire) -> Void) {
+    init(game: Int64, kind: GameKind, denied: @escaping (Bool) -> Void, arrived: @escaping (Wire) -> Void) {
         listener = try? NWListener(using: Radio.parameters)
         listener?.service = NWListener.Service(
             name: UUID().uuidString, type: Radio.service,
-            txtRecord: NWTXTRecord(["v": Radio.version, "game": String(game), "kind": resources ? "resources" : "money"]))
+            txtRecord: NWTXTRecord(["v": Radio.version, "game": String(game), "kind": kind.word]))
         listener?.newConnectionHandler = { arrived(Wire($0)) }
         listener?.stateUpdateHandler = { state in
             switch state {
@@ -95,9 +105,10 @@ final class Scout {
 
     private static func read(_ result: NWBrowser.Result) -> Found? {
         guard case .bonjour(let record) = result.metadata, record["v"] == Radio.version,
-              let game = record["game"].flatMap({ Int64($0) })
+              let game = record["game"].flatMap({ Int64($0) }),
+              let kind = GameKind.all.first(where: { $0.word == record["kind"] })
         else { return nil }
-        return Found(id: result.endpoint, game: game, resources: record["kind"] == "resources")
+        return Found(id: result.endpoint, game: game, kind: kind)
     }
 }
 

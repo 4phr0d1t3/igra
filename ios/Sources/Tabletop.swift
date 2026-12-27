@@ -221,6 +221,38 @@ struct SharedGame: Codable, Equatable {
     var winner: UInt8?
 }
 
+/// How a detective's game was set up, for each one to keep their own sheet:
+/// nothing of anybody's cards.
+struct Setup: Codable, Equatable {
+    /// When the game started: enough to know it again.
+    var id: Int64
+    /// In turn order, and their colors.
+    var players: [String]
+    var looks: [UInt8]
+    /// The cards left over, if any, are in the rooms.
+    var inRooms: Bool
+    /// The seats that were dealt one card more; empty if it is not known.
+    var more: [UInt8]
+    /// The seats other iPhones chose.
+    var taken: [UInt8] = []
+    /// Whose this iPhone is; none until they say it.
+    var seat: UInt8?
+
+    /// As that player has it: from them, and then in turn order.
+    func seen(by seat: UInt8) -> Setup {
+        let (first, count) = (Int(seat), players.count)
+        guard first < count else { return self }
+        func turned<T>(_ all: [T]) -> [T] { all.count == count ? Array(all[first...] + all[..<first]) : all }
+        var mine = self
+        mine.players = turned(players)
+        mine.looks = turned(looks)
+        mine.more = more.map { UInt8((Int($0) + count - first) % count) }.sorted()
+        mine.taken = []
+        mine.seat = 0
+        return mine
+    }
+}
+
 /// What the iPhones tell each other. The one that keeps the game is the
 /// bank: the others talk only to it, and only it changes anything.
 enum Message: Codable {
@@ -230,6 +262,7 @@ enum Message: Codable {
     /// It can come in: bringing it close, if `near`, or asking.
     case door(near: Bool)
     case game(SharedGame)
+    case setup(Setup)
     case asked(Question)
     case withdrawn(id: UUID)
     case result(id: UUID, outcome: Outcome)
@@ -252,6 +285,8 @@ enum Message: Codable {
 
 /// The players' iPhones around a game of money or resources: `Wire` carries
 /// the messages, and Nearby Interaction says which iPhone was brought close.
+/// Of a detective's game only how it was set up is given; then each iPhone
+/// keeps its own.
 ///
 /// Everything here runs on the main queue. iOS closes the connections when
 /// the app leaves the screen: `pause` and `wake` do it in order, and each
@@ -325,12 +360,16 @@ final class Tabletop: NSObject {
     private var seats: [String: UInt8] = [:]
     @ObservationIgnored private var pending: [UUID: Question] = [:]
     @ObservationIgnored private var beacon: Beacon?
+    /// A game set up elsewhere is being saved.
+    @ObservationIgnored private var copying = false
 
     // The others.
     /// The game this iPhone is in; the last known of it while it reconnects.
     private(set) var joined: SharedGame?
     /// The game it reached, without having said who it is.
     private(set) var offered: SharedGame?
+    /// The same, of a detective's game.
+    private(set) var setup: Setup?
     private(set) var connected = false
     private(set) var found: [Found] = []
     /// The game it is reaching.
@@ -501,9 +540,23 @@ final class Tabletop: NSObject {
 
     // MARK: Keeping the game
 
-    /// A game of money or resources can be joined from the start.
+    /// A game can be joined from the start.
     private func open() {
-        if awake, let game = store.current, game.kind != .detective { host(game) }
+        if awake, !copying, let game = store.current, !isCopy(game) { host(game) }
+    }
+
+    /// Set up on another iPhone, which is the one that gives it.
+    private func isCopy(_ game: GameInfo) -> Bool {
+        game.kind == .detective && saved("copied") == game.started
+    }
+
+    /// Starts here a detective's game that was set up on another iPhone.
+    func copy(_ game: NewGame) -> Bool {
+        copying = true
+        defer { copying = false }
+        guard store.add(game) else { return false }
+        if let game = store.current { save(game.started, "copied") }
+        return true
     }
 
     /// Lets other iPhones find this game.
@@ -515,7 +568,7 @@ final class Tabletop: NSObject {
         seats = old?.game == game.started ? old?.seats ?? [:] : [:]
         saveHosted()
         beacon = Beacon(
-            game: game.started, resources: game.kind == .resources,
+            game: game.started, kind: game.kind,
             denied: { [weak self] in self?.denied = $0 },
             arrived: { [weak self] in self?.arrived($0) })
     }
@@ -585,7 +638,10 @@ final class Tabletop: NSObject {
         }
         let now = links.compactMap(\.seat).sorted()
         if guests != now { guests = now }
-        for link in links where link.phone != nil { link.wire.send(.game(shared(game, link.seat))) }
+        for link in links {
+            guard let phone = link.phone else { continue }
+            link.wire.send(game.kind == .detective ? .setup(setup(game, phone)) : .game(shared(game, link.seat)))
+        }
         feelWhoIsMissing()
         if game.finished {
             // Once they know it.
@@ -593,6 +649,16 @@ final class Tabletop: NSObject {
                 if self.hosting == hosting && self.kept?.finished != false { self.stopHosting() }
             }
         }
+    }
+
+    private func setup(_ game: GameInfo, _ phone: String) -> Setup {
+        let hands = store.sheet(game.index)?.hands ?? []
+        let known = !game.board && hands.allSatisfy { $0.fewest == $0.most }
+        let fewest = hands.map(\.fewest).min()
+        return Setup(
+            id: game.started, players: game.players, looks: Array(game.looks), inRooms: game.board,
+            more: known ? hands.indices.filter { hands[$0].fewest != fewest }.map { UInt8($0) } : [],
+            taken: seats.filter { $0.key != phone }.values.sorted(), seat: seats[phone])
     }
 
     private func shared(_ game: GameInfo, _ seat: UInt8?) -> SharedGame {
@@ -690,8 +756,9 @@ final class Tabletop: NSObject {
             drop(old)
         }
         link.phone = phone
-        // Unless someone else sat there meanwhile.
-        if self.link(seats[phone]) == nil { link.seat = seats[phone] }
+        // Unless someone else sat there meanwhile. In a detective's game
+        // they do nothing here: they only take how it was set up.
+        if kept?.kind != .detective, self.link(seats[phone]) == nil { link.seat = seats[phone] }
         broadcast()
         keepScreenOn()
     }
@@ -756,16 +823,18 @@ final class Tabletop: NSObject {
             } else {
                 self.link(seat)?.wire.send(.token(seat: by, data: data, reply: reply))
             }
-        case .refused, .door, .game, .asked, .withdrawn, .result, .hello, .knock, .sit: break
+        case .refused, .door, .game, .setup, .asked, .withdrawn, .result, .hello, .knock, .sit: break
         }
     }
 
     private func take(_ seat: UInt8, _ link: Link) {
         guard let game = kept, let phone = link.phone else { return }
-        if seat > 0, Int(seat) < game.players.count, self.link(seat) == nil {
+        let alone = game.kind == .detective
+        let free = alone ? !seats.contains { $0.value == seat && $0.key != phone } : self.link(seat) == nil
+        if seat > 0, Int(seat) < game.players.count, free {
             seats = seats.filter { $0.value != seat }
             seats[phone] = seat
-            link.seat = seat
+            if !alone { link.seat = seat }
             saveHosted()
         }
         // If it was taken, they choose again.
@@ -972,6 +1041,7 @@ final class Tabletop: NSObject {
         connected = false
         joining = nil
         offered = nil
+        setup = nil
         closeDoor()
         if store.current == nil && joined != nil {
             // What is ready to be proposed goes on once it is back.
@@ -1003,6 +1073,11 @@ final class Tabletop: NSObject {
                 startFeeler(0, asking: false)
                 sendToken(0, reply: false)
             }
+        case .setup(let game):
+            joining = nil
+            turnedDown = false
+            closeDoor()
+            setup = game
         case .game(let game):
             joining = nil
             turnedDown = false
