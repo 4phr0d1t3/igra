@@ -357,6 +357,12 @@ fn a_detectives_game() {
     assert_eq!(sheet.squares[14][2].numbers.len(), 0);
     assert_eq!(sheet.hidden[14].mark, CardMark::No);
     assert!(!sheet.conflict);
+    // One of Luis's six, and Ana has seen card 6.
+    let known: Vec<_> = sheet.hands.iter().map(|h| (h.known, h.most)).collect();
+    assert_eq!(known, [(6, 6), (0, 6), (1, 6)]);
+    assert!(sheet.squares[6][1].seen);
+    let seen = sheet.squares.iter().flatten().filter(|s| s.seen).count();
+    assert_eq!(seen, 1);
 
     // As it was after the first play.
     let before = shelf.sheet(game, Some(1)).unwrap();
@@ -443,5 +449,34 @@ fn back_up_and_restore() {
     assert_eq!(shelf.board(game, None).unwrap().has, [[1000], [2000]]);
     assert_eq!(shelf.accent(), 4);
     assert_eq!(again(&dir).games(), shelf.games());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_robber_takes_a_card() {
+    let (dir, shelf) = open("robber");
+    let game = NewGame {
+        board: true,
+        ..new(GameKind::Resources, &["Me", "Ana"], &[])
+    };
+    let game = shelf.add_game(game, NOW).unwrap();
+    let has = |s: usize| shelf.board(game, None).unwrap().has.remove(s);
+    let got = vec![
+        go(Party::Bank, seat(1), 0, 2),
+        go(Party::Bank, seat(1), 4, 1),
+    ];
+    shelf.transfer(game, got, NOW).unwrap();
+    // Two of wood and one of ore: the third one is the ore.
+    shelf.steal(game, 1, 0, 5, NOW).unwrap();
+    assert_eq!((has(1), has(0)), (vec![2, 0, 0, 0, 0], vec![0, 0, 0, 0, 1]));
+    shelf.steal(game, 1, 0, u32::MAX, NOW).unwrap();
+    shelf.steal(game, 1, 0, 0, NOW).unwrap();
+    assert_eq!(shelf.steal(game, 1, 0, 0, NOW), Err(ShelfError::NotEnough));
+    assert_eq!(shelf.steal(game, 2, 0, 0, NOW), Err(ShelfError::NotFound));
+    let plays = shelf.plays(game).unwrap();
+    assert_eq!(plays.len(), 4);
+    assert_eq!(plays[3].detail, PlayDetail::Steal { from: 1, to: 0 });
+    shelf.undo(game).unwrap();
+    assert_eq!(has(1), [1, 0, 0, 0, 0]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

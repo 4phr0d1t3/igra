@@ -91,4 +91,43 @@ impl Shelf {
         s.plays(game)?.add_all(plays)?;
         Ok(())
     }
+
+    /// Takes one card of `from` for `to`, because of the robber. `pick` is
+    /// any number by chance: it says which one.
+    ///
+    /// # Errors
+    /// `NotFound`, `Finished`, `NotEnough` if there are none, or I/O
+    /// failures.
+    pub fn steal(&self, game: u32, from: u8, to: u8, pick: u32, now: i64) -> Result<()> {
+        let mut s = self.lock();
+        let g = s.going_on(game)?;
+        let count = s.player_count(game);
+        if !g.has_villages() || usize::from(from) >= count || usize::from(to) >= count {
+            return Err(ShelfError::NotFound);
+        }
+        let mut standing = s.standing(game, g, None)?;
+        let has = standing.purses.of(from);
+        let cards: u32 = has.iter().sum();
+        let mut left = pick.checked_rem(cards).ok_or(ShelfError::NotEnough)?;
+        let mut resource = 0;
+        for &n in has {
+            if left < n {
+                break;
+            }
+            left -= n;
+            resource += 1;
+        }
+        standing.purses.apply(Move {
+            from,
+            to,
+            resource,
+            amount: 1,
+        })?;
+        s.plays(game)?.add_all(vec![Play {
+            time: now,
+            joined: false,
+            action: Action::Steal { from, to, resource },
+        }])?;
+        Ok(())
+    }
 }

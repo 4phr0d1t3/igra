@@ -49,11 +49,10 @@ enum Sheet: Identifiable, Hashable {
     /// Something ready to propose, as an auction's end.
     case pitch(Pitch)
     /// What is done with resources.
-    case take, build, swap, robber
+    case give, build, swap, robber
     case discard(UInt8)
     case bankrupt
-    /// The players' iPhones: on the one that keeps the game, and on the rest.
-    case invite(UInt32)
+    /// Comes in the game of another iPhone.
     case join
     /// The tip jar.
     case tips
@@ -191,9 +190,11 @@ struct RootView: View {
         // With a sheet open, its form says it.
         .modifier(ErrorAlert(active: nav.sheet == nil))
         .modifier(QuestionAlert(active: nav.sheet == nil))
+        .modifier(KnockAlert(active: nav.sheet == nil))
         .sheet(item: $nav.sheet) { sheet in
             SheetView(sheet: sheet)
                 .modifier(QuestionAlert())
+                .modifier(KnockAlert())
                 .safeAreaPadding(.leading, nav.reserved)
                 .environment(nav)
                 .tint(store.accent)
@@ -314,11 +315,6 @@ struct Rail: View {
     private var page: some View {
         if nav.tab == .game && nav.page == nil {
             if let game = store.current {
-                if game.kind != .detective {
-                    RoundButton(systemImage: "iphone.radiowaves.left.and.right", label: "Connect iPhones") {
-                        nav.sheet = .invite(game.index)
-                    }
-                }
                 RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
                 RoundMenu(systemImage: "ellipsis", label: "More") { GameMenu(game: game) }
@@ -565,13 +561,12 @@ struct SheetView: View {
             case .jail: JailView()
             case .buy: BuyView()
             case .pitch(let pitch): WhoPage(pitch: pitch).closeButton { nav.sheet = nil }
-            case .take: TakeView()
+            case .give: GiveView()
             case .build: BuildView()
             case .swap: SwapView()
             case .robber: RobberView()
             case .discard(let seat): DiscardView(seat: seat)
             case .bankrupt: BankruptView()
-            case .invite(let game): InviteView(index: game)
             case .join: JoinView()
             case .tips: TipsView()
             }

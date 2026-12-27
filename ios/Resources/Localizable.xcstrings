@@ -1561,6 +1561,58 @@
         }
       }
     },
+    "Ask to join": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedir entrar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedir para entrar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demander à entrer"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beitritt anfragen"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiedi di entrare"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加を申し込む"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "참가 요청"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "申请加入"
+          }
+        }
+      }
+    },
     "Auction": {
       "localizations": {
         "es": {
@@ -2445,6 +2497,58 @@
         }
       }
     },
+    "Bring your iPhone close to the one that keeps the game.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acerca tu iPhone al que lleva la partida."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aproxime seu iPhone do que controla a partida."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approchez votre iPhone de celui qui tient la partie."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halte dein iPhone nah an das, das die Partie führt."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avvicina il tuo iPhone a quello che gestisce la partita."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲームを管理しているiPhoneに近づけてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "게임을 관리하는 iPhone 가까이 대세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将你的 iPhone 靠近主持对局的 iPhone。"
+          }
+        }
+      }
+    },
     "Bring your iPhone close to the other player's.": {
       "localizations": {
         "es": {
@@ -3225,6 +3329,58 @@
         }
       }
     },
+    "Cards in hand": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartas en la mano"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartas na mão"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartes en main"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handkarten"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carte in mano"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手札"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "손에 든 카드"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手牌"
+          }
+        }
+      }
+    },
     "Charge rent": {
       "localizations": {
         "es": {
@@ -3429,6 +3585,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择 %lld 人。如果不知道，就保持关闭。"
+          }
+        }
+      }
+    },
+    "Choose the game": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige la partida"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha a partida"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez la partie"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle die Partie"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli la partita"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲームを選ぶ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "게임 선택"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择对局"
           }
         }
       }
@@ -3641,58 +3849,6 @@
         }
       }
     },
-    "Connect iPhones": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar iPhones"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conectar iPhones"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connecter des iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhones verbinden"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collega gli iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを接続"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 연결"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接 iPhone"
-          }
-        }
-      }
-    },
     "Connected": {
       "localizations": {
         "es": {
@@ -3793,58 +3949,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "温室"
-          }
-        }
-      }
-    },
-    "Couldn't join.": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No se pudo entrar."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível entrar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Impossible de rejoindre la partie."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beitreten nicht möglich."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Impossibile partecipare."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参加できませんでした。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "참가할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加入。"
           }
         }
       }
@@ -5149,6 +5253,58 @@
         }
       }
     },
+    "Give": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Donner"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geben"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dai"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渡す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发放"
+          }
+        }
+      }
+    },
     "Gives everything to": {
       "localizations": {
         "es": {
@@ -5665,6 +5821,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "房屋"
+          }
+        }
+      }
+    },
+    "If it doesn't work, ask to join": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si no funciona, pide entrar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se não funcionar, peça para entrar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si ça ne marche pas, demandez à entrer"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenn es nicht klappt, frage den Beitritt an"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se non funziona, chiedi di entrare"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "うまくいかないときは参加を申し込む"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "잘 안 되면 참가 요청"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果不行，请申请加入"
           }
         }
       }
@@ -7957,58 +8165,6 @@
         }
       }
     },
-    "Not connected": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sin conectar"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não conectado"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Non connecté"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nicht verbunden"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Non collegato"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未接続"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "연결 안 됨"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未连接"
-          }
-        }
-      }
-    },
     "Note": {
       "localizations": {
         "es": {
@@ -8113,106 +8269,54 @@
         }
       }
     },
-    "On each iPhone, open Igra and touch Join a game. Keep Igra open while you play.": {
+    "One card": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En cada iPhone, abre Igra y toca Unirse a una partida. Dejen Igra abierta mientras juegan."
+            "value": "Una carta"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Em cada iPhone, abra o Igra e toque em Entrar em uma partida. Deixem o Igra aberto enquanto jogam."
+            "value": "Uma carta"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sur chaque iPhone, ouvrez Igra et touchez Rejoindre une partie. Gardez Igra ouverte pendant le jeu."
+            "value": "Une carte"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffnet auf jedem iPhone Igra und tippt auf „Partie beitreten“. Lasst Igra beim Spielen geöffnet."
+            "value": "Eine Karte"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Su ogni iPhone, apri Igra e tocca Partecipa a una partita. Tenete Igra aperta mentre giocate."
+            "value": "Una carta"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "それぞれのiPhoneでIgraを開き、「ゲームに参加」をタップしてください。プレイ中はIgraを開いたままにしてください。"
+            "value": "カード1枚"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 iPhone에서 Igra를 열고 ‘게임 참가’를 탭하세요. 게임하는 동안 Igra를 열어 두세요."
+            "value": "카드 1장"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在每台 iPhone 上打开 Igra，然后轻点“加入对局”。游戏期间请保持 Igra 打开。"
-          }
-        }
-      }
-    },
-    "On the iPhone that keeps the game, open Connect iPhones and leave it open. Wi-Fi has to be on, without any network.": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En el iPhone que lleva la partida, abre Conectar iPhones y déjalo abierto. El Wi-Fi debe estar encendido, sin necesidad de una red."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No iPhone que guarda a partida, abra Conectar iPhones e deixe aberto. O Wi-Fi precisa estar ligado, sem precisar de uma rede."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sur l’iPhone qui tient la partie, ouvrez Connecter des iPhone et laissez cet écran ouvert. Le Wi-Fi doit être activé, sans besoin de réseau."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Öffne auf dem iPhone, das die Partie führt, „iPhones verbinden“ und lass es geöffnet. WLAN muss eingeschaltet sein, ein Netzwerk ist nicht nötig."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sull’iPhone che gestisce la partita, apri Collega gli iPhone e lascialo aperto. Il Wi-Fi deve essere attivo, senza bisogno di una rete."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ゲームを管理しているiPhoneで「iPhoneを接続」を開いたままにしてください。Wi-Fiをオンにしてください。ネットワークは不要です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "게임을 관리하는 iPhone에서 ‘iPhone 연결’을 열어 두세요. Wi-Fi가 켜져 있어야 하며, 네트워크는 필요 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在主持对局的 iPhone 上打开“连接 iPhone”，并保持该页面打开。请打开 Wi-Fi，无需连接网络。"
+            "value": "一张牌"
           }
         }
       }
@@ -10401,6 +10505,58 @@
         }
       }
     },
+    "Someone wants to join the game": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alguien quiere entrar a la partida"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alguém quer entrar na partida"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quelqu’un veut rejoindre la partie"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jemand möchte der Partie beitreten"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qualcuno vuole entrare nella partita"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "誰かがゲームに参加しようとしています"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "누군가 게임에 참가하려고 합니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有人想加入对局"
+          }
+        }
+      }
+    },
     "Something doesn't add up: check the last things you wrote.": {
       "localizations": {
         "es": {
@@ -10813,58 +10969,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "对调"
-          }
-        }
-      }
-    },
-    "Take": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tomar"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pegar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prendre"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nehmen"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prendi"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "受け取る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "받기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拿取"
           }
         }
       }
@@ -11649,58 +11753,6 @@
         }
       }
     },
-    "This iPhone": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cet iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses iPhone"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Questo iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhone"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone"
-          }
-        }
-      }
-    },
     "This is not an Igra backup, or it is from a newer version.": {
       "localizations": {
         "es": {
@@ -11905,6 +11957,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "要抵押或交换，请先出售同色地产上的房屋。"
+          }
+        }
+      }
+    },
+    "To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para jugar desde su iPhone, los demás abren Igra, tocan Unirse a una partida y lo acercan a este."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para jogar pelo próprio iPhone, os outros abrem o Igra, tocam em Entrar em uma partida e o aproximam deste."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour jouer depuis leur iPhone, les autres ouvrent Igra, touchent Rejoindre une partie et l’approchent de celui-ci."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um auf dem eigenen iPhone zu spielen, öffnen die anderen Igra, tippen auf „Partie beitreten“ und halten es nah an dieses."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per giocare dal proprio iPhone, gli altri aprono Igra, toccano Partecipa a una partita e lo avvicinano a questo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの人が自分のiPhoneで遊ぶには、Igraを開いて「ゲームに参加」をタップし、このiPhoneに近づけます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 사람이 자기 iPhone으로 하려면 Igra를 열고 ‘게임 참가’를 탭한 다음 이 iPhone 가까이 대면 됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他人要用自己的 iPhone 玩，请打开 Igra，轻点“加入对局”，再靠近这台 iPhone。"
           }
         }
       }
@@ -12689,6 +12793,58 @@
         }
       }
     },
+    "Waiting for them to accept…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a que acepten…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando aceitarem…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de leur accord…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warten auf die Zusage …"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa che accettino…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認を待っています…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수락을 기다리는 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待对方接受…"
+          }
+        }
+      }
+    },
     "Water": {
       "localizations": {
         "es": {
@@ -12845,54 +13001,54 @@
         }
       }
     },
-    "What your settlements and cities get from the bank with this roll.": {
+    "What a player gets from the bank with this roll.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lo que tus poblados y ciudades reciben del banco con esta tirada."
+            "value": "Lo que un jugador recibe del banco con esta tirada."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O que seus povoados e cidades recebem do banco nesta rolagem."
+            "value": "O que um jogador recebe do banco com esta rolagem."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce que vos colonies et vos villes reçoivent de la banque avec ce lancer."
+            "value": "Ce qu’un joueur reçoit de la banque avec ce lancer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Was deine Siedlungen und Städte mit diesem Wurf von der Bank bekommen."
+            "value": "Was ein Spieler mit diesem Wurf von der Bank bekommt."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quello che i tuoi insediamenti e le tue città ricevono dalla banca con questo tiro."
+            "value": "Ciò che un giocatore riceve dalla banca con questo tiro."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今回の出目で、開拓地と都市が銀行から受け取る分です。"
+            "value": "今回のサイコロで、プレイヤーが銀行から受け取る資源です。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이번 주사위로 마을과 도시가 은행에서 받는 자원입니다."
+            "value": "이번 주사위로 플레이어가 은행에서 받는 자원입니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这次掷骰后，你的村庄和城市从银行得到的资源。"
+            "value": "玩家凭这次掷骰从银行获得的资源。"
           }
         }
       }
@@ -14037,6 +14193,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "你给出"
+          }
+        }
+      }
+    },
+    "You showed them this card": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le enseñaste esta carta"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você mostrou esta carta a essa pessoa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous lui avez montré cette carte"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast diese Karte gezeigt"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hai mostrato questa carta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このカードを見せました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 카드를 보여 줬습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你给对方看过这张牌"
           }
         }
       }

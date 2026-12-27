@@ -130,6 +130,11 @@ final class Store {
         attempt { try $0.step(game: game, seat: seat, step: step, now: now) }
     }
 
+    /// One card, by chance.
+    func steal(from: UInt8, to: UInt8, in game: UInt32) -> Outcome {
+        attempt { try $0.steal(game: game, from: from, to: to, pick: .random(in: 0...UInt32.max), now: now) }
+    }
+
     /// Leaves all a player had to another one, or to the bank.
     func bankrupt(_ seat: UInt8, to: Party, in game: UInt32) -> Outcome {
         attempt { try $0.bankrupt(game: game, seat: seat, to: to, now: now) }

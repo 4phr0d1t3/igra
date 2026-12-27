@@ -4,7 +4,7 @@ extension StepKind {
     /// In the order of Rust's costs.
     static let paid: [StepKind] = [.road, .settlement, .city, .card]
 
-    var title: LocalizedStringKey {
+    var title: LocalizedStringResource {
         switch self {
         case .road: "Road"
         case .settlement: "Settlement"
@@ -66,7 +66,8 @@ struct VillageButtons: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                SheetButton(sheet: .take, title: "Take", icon: "tray.and.arrow.down", main: true)
+                // The bank's.
+                if !table.isGuest { SheetButton(sheet: .give, title: "Give", icon: "tray.and.arrow.up", main: true) }
                 SheetButton(sheet: .build, title: "Build", icon: "hammer", main: true)
             }
             HStack(spacing: 12) {
@@ -126,35 +127,28 @@ extension Offer {
     }
 }
 
-/// What the dice gave.
-struct TakeView: View {
-    @Environment(Tabletop.self) private var table
-    @Environment(\.dismiss) private var dismiss
-    @State private var seat: UInt8?
+/// What the bank gives with the dice, on the iPhone that keeps the game: the
+/// player it is brought close to gets it.
+struct GiveView: View {
     @State private var amounts = [UInt32](repeating: 0, count: Resource.icons.count)
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
+        let offer = Offer(gives: Offer.amounts(amounts))
         Form {
-            Section { SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 })) }
             Section {
                 ForEach(amounts.indices, id: \.self) { ResourceStepper(resource: $0, amount: $amounts[$0], most: 19) }
             } footer: {
-                Text("What your settlements and cities get from the bank with this roll.")
+                Text("What a player gets from the bank with this roll.")
             }
         }
-        .navigationTitle("Take")
-        .formButtons(save: "Take", ready: amounts.contains { $0 > 0 }) {
-            table.act(.take(Offer.amounts(amounts)), for: who)
-            dismiss()
-        }
+        .navigationTitle("Give")
+        .modifier(NextButtons(pitch: Pitch(offer: offer, by: .bank), ready: !offer.isEmpty))
     }
 }
 
 /// Several of one resource for one of another, with the bank or a port.
 struct SwapView: View {
     @Environment(Tabletop.self) private var table
-    @Environment(\.dismiss) private var dismiss
     @State private var seat: UInt8?
     @State private var rate: UInt32 = 4
     @State private var give: UInt8 = 0
@@ -180,10 +174,19 @@ struct SwapView: View {
             }
         }
         .navigationTitle("Bank")
-        .formButtons(save: "Trade", ready: enough && give != get) {
-            table.act(.swap(give: give, get: get, rate: rate), for: who)
-            dismiss()
-        }
+        .modifier(NextButtons(
+            pitch: Pitch(
+                offer: Offer(
+                    gets: [Offer.Amount(resource: get, amount: 1)], gives: [Offer.Amount(resource: give, amount: rate)]),
+                to: .bank, by: table.by(who)),
+            ready: enough && give != get))
+    }
+}
+
+extension Pitch {
+    /// Something built, for its cost, with the bank.
+    static func build(_ step: StepKind, cost: [UInt32], by: Side) -> Pitch {
+        Pitch(offer: Offer(gives: Offer.amounts(cost)), to: .bank, by: by, job: .build(step))
     }
 }
 
@@ -205,21 +208,27 @@ struct BuildView: View {
                 }
                 Section {
                     ForEach(StepKind.paid.indices, id: \.self) { i in
+                        let step = StepKind.paid[i]
                         let cost = store.costs[i]
-                        row(StepKind.paid[i], mine, who, cost: cost)
-                            .disabled(!mine.can.contains(StepKind.paid[i]) || !affords(who, cost))
+                        NavigationLink {
+                            WhoPage(pitch: .build(step, cost: cost, by: table.by(who)))
+                        } label: {
+                            label(step, mine, cost: cost)
+                        }
+                        .disabled(!mine.can.contains(step) || !affords(who, cost))
                     }
                 }
                 Section {
                     ForEach([StepKind.play, .point], id: \.self) { step in
-                        row(step, mine, who).disabled(!mine.can.contains(step))
+                        Button { table.act(.step(step), for: who) } label: { label(step, mine) }
+                            .disabled(!mine.can.contains(step))
                     }
                     ForEach([StepKind.longestRoad, .largestArmy], id: \.self) { step in
                         Toggle(isOn: Binding(
                             get: { mine.count(step) > 0 },
                             set: { on in if on != (mine.count(step) > 0) { table.act(.step(step), for: who) } })
                         ) {
-                            Label(step.title, systemImage: step.icon)
+                            Label { Text(step.title) } icon: { Image(systemName: step.icon) }
                         }
                     }
                 }
@@ -235,18 +244,14 @@ struct BuildView: View {
         return has.count == cost.count && cost.indices.allSatisfy { has[$0] >= cost[$0] }
     }
 
-    private func row(_ step: StepKind, _ mine: VillageInfo, _ seat: UInt8, cost: [UInt32] = []) -> some View {
-        Button {
-            table.act(.step(step), for: seat)
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(step.title, systemImage: step.icon)
-                    if !cost.isEmpty { Text(verbatim: table.text(Offer.amounts(cost))).font(.footnote) }
-                }
-                Spacer(minLength: 8)
-                Text(Int(mine.count(step)), format: .number).monospacedDigit().foregroundStyle(.secondary)
+    private func label(_ step: StepKind, _ mine: VillageInfo, cost: [UInt32] = []) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Label { Text(step.title) } icon: { Image(systemName: step.icon) }
+                if !cost.isEmpty { Text(verbatim: table.text(Offer.amounts(cost))).font(.footnote) }
             }
+            Spacer(minLength: 8)
+            Text(Int(mine.count(step)), format: .number).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 }
@@ -280,7 +285,7 @@ struct RobberView: View {
 }
 
 /// While the robber moves, on every iPhone: who gives cards back, and then
-/// whom one is taken from.
+/// whom one is taken from, bringing the iPhones close.
 struct RobberRows: View {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
@@ -300,22 +305,19 @@ struct RobberRows: View {
             }
             if owing.isEmpty {
                 if table.runs(robber.by) {
-                    ForEach(victims, id: \.self) { seat in
+                    ForEach(table.victims, id: \.self) { seat in
                         Button("Take a card from \(table.name(seat))", systemImage: "hand.raised") {
-                            table.act(.steal(from: seat), for: robber.by)
+                            nav.sheet = .pitch(Pitch(
+                                offer: Offer(), to: .seat(seat), by: table.by(robber.by), job: .steal))
                         }
                     }
-                    Button("From nobody") { table.act(.steal(from: nil), for: robber.by) }
+                    Button("From nobody") { table.act(.nobody, for: robber.by) }
                 } else {
                     Text("\(table.name(robber.by)) chooses whom to take a card from.").foregroundStyle(.secondary)
                 }
             }
             if !table.isGuest { Button("Cancel", role: .destructive) { table.stopRobber() } }
         }
-    }
-
-    private var victims: [UInt8] {
-        table.playing.filter { $0 != robber.by && table.has($0).contains { $0 > 0 } }
     }
 }
 
@@ -357,12 +359,12 @@ struct VillageRow: View {
                     Text(Int(village.count(step)), format: .number).monospacedDigit()
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(step.title)
+                .accessibilityLabel(Text(step.title))
                 .accessibilityValue(Text(Int(village.count(step)), format: .number))
             }
             Spacer(minLength: 0)
             ForEach([StepKind.longestRoad, .largestArmy].filter { village.count($0) > 0 }, id: \.self) { step in
-                Image(systemName: step.icon).foregroundStyle(.orange).accessibilityLabel(step.title)
+                Image(systemName: step.icon).foregroundStyle(.orange).accessibilityLabel(Text(step.title))
             }
         }
         .font(.footnote)

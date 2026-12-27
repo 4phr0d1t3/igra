@@ -21,10 +21,14 @@ struct Offer: Codable, Hashable {
     static func money(_ amount: UInt32) -> [Amount] { amount > 0 ? [Amount(resource: 0, amount: amount)] : [] }
 }
 
-/// What an owner does with a place, and the bank pays or charges.
-struct Job: Codable, Hashable {
-    var place: UInt8
-    var work: WorkKind
+/// What is done besides what moves.
+enum Job: Codable, Hashable {
+    /// What an owner does with a place, and the bank pays or charges.
+    case work(place: UInt8, work: WorkKind)
+    /// Buying what is built with resources.
+    case build(StepKind)
+    /// One card, by chance, because of the robber. Nobody is asked.
+    case steal
 }
 
 /// An offer on its way: whose it is, and for whom.
@@ -83,16 +87,13 @@ struct Auction: Codable, Equatable {
 /// What a player does with what is theirs, without asking anybody.
 enum Act: Codable {
     case work(place: UInt8, work: WorkKind)
+    /// Only what costs nothing: the rest is a `Job`.
     case step(StepKind)
-    /// From the bank, with the dice.
-    case take([Offer.Amount])
-    /// `rate` of one for one of the other, with the bank.
-    case swap(give: UInt8, get: UInt8, rate: UInt32)
     /// Moves the robber, with a 7 or with a knight.
     case robber(knight: Bool)
     case discard([Offer.Amount])
-    /// One card, by chance.
-    case steal(from: UInt8?)
+    /// The robber takes no card.
+    case nobody
     /// No seat is the bank.
     case bankrupt(to: UInt8?)
 }
@@ -103,6 +104,9 @@ struct Robber: Codable, Equatable {
     var by: UInt8
     /// By seat, how many each one still has to give back.
     var owes: [UInt32]
+
+    /// What is left is taking a card.
+    var paid: Bool { owes.allSatisfy { $0 == 0 } }
 }
 
 /// A game kept on another iPhone, as the ones connected to it see it.
@@ -112,8 +116,10 @@ struct SharedGame: Codable, Equatable {
     var name: String
     var resources: Bool
     var players: [String]
-    /// By seat and then by resource.
+    /// By seat and then by resource. Resources are secret: only this
+    /// iPhone's, and of the others how many cards.
     var has: [[UInt32]]
+    var cards: [UInt32]
     /// The classic board, if it is played on it, and what its places are
     /// called.
     var estate: EstateInfo?
@@ -137,14 +143,20 @@ struct SharedGame: Codable, Equatable {
 /// bank: the others talk only to it, and only it changes anything.
 enum Message: Codable {
     // From the bank.
+    /// It was not let in, or it was put out.
     case refused
+    /// It can come in: bringing it close, if `near`, or asking.
+    case door(near: Bool)
     case game(SharedGame)
     case asked(Question)
     case withdrawn(id: UUID)
     case result(id: UUID, outcome: Outcome)
     // To the bank. It knows whose iPhone sent them.
-    /// Tells this iPhone apart, now and the next time it connects.
-    case hello(phone: String)
+    /// Tells this iPhone apart, now and the next time it connects. `back`
+    /// if it was already in the game.
+    case hello(phone: String, back: Bool)
+    /// Asks to come in, without bringing it close.
+    case knock
     case sit(seat: UInt8)
     case ask(id: UUID, with: UInt8?, offer: Offer, rent: UInt8?, job: Job?)
     case withdraw(id: UUID)
@@ -176,8 +188,12 @@ final class Tabletop: NSObject {
 
     /// An iPhone connected to this one, which keeps the game.
     private final class Link {
+        let id = UUID()
         let wire: Wire
-        /// Known once it said hello and was let in.
+        /// Who it is, while it is not let in, and how far.
+        var outside: String?
+        var feeler: Feeler?
+        /// Known once it was let in.
         var phone: String?
         var seat: UInt8?
 
@@ -211,14 +227,15 @@ final class Tabletop: NSObject {
     // The iPhone that keeps the game.
     /// The game it shares, by when it started.
     private(set) var hosting: Int64?
-    /// New iPhones can come in; the ones that already did, always.
-    var inviting = false
+    /// An iPhone that asks to come in, to say yes or no; the rest wait.
+    private(set) var knock: UUID?
+    @ObservationIgnored private var knocks: [UUID] = []
     /// The seats of the iPhones connected to this one.
     private var guests: [UInt8] = []
     private var bidding: Auction?
     private var robbing: Robber?
     @ObservationIgnored private var links: [Link] = []
-    @ObservationIgnored private var seats: [String: UInt8] = [:]
+    private var seats: [String: UInt8] = [:]
     @ObservationIgnored private var pending: [UUID: Question] = [:]
     @ObservationIgnored private var beacon: Beacon?
 
@@ -229,7 +246,11 @@ final class Tabletop: NSObject {
     private(set) var offered: SharedGame?
     private(set) var connected = false
     private(set) var found: [Found] = []
+    /// The game it is reaching.
     private(set) var joining: Int64?
+    /// How it can come in, once there.
+    enum Door { case near, asking, asked }
+    private(set) var door: Door?
     private(set) var turnedDown = false
     @ObservationIgnored private var looking = false
     @ObservationIgnored private var line: Wire?
@@ -268,6 +289,8 @@ final class Tabletop: NSObject {
     var auction: Auction? { isGuest ? joined?.auction : bidding }
     var villages: [VillageInfo]? { isGuest ? joined?.villages : store.current.flatMap { store.villages($0.index) } }
     var robber: Robber? { isGuest ? joined?.robber : robbing }
+    /// Whom the robber can take a card from.
+    var victims: [UInt8] { playing.filter { $0 != robber?.by && cards($0) > 0 } }
     /// The seats of who is bankrupt.
     var out: [UInt8] {
         isGuest ? joined?.out ?? [] : store.current.map { Array(store.board($0.index).out) } ?? []
@@ -293,6 +316,23 @@ final class Tabletop: NSObject {
         return has.indices.contains(Int(seat)) ? has[Int(seat)] : []
     }
 
+    /// How many cards of resources.
+    func cards(_ seat: UInt8) -> UInt32 {
+        guard isGuest else { return has(seat).reduce(0, +) }
+        let cards = joined?.cards ?? []
+        return cards.indices.contains(Int(seat)) ? cards[Int(seat)] : 0
+    }
+
+    /// What this iPhone shows of each one: nothing of the resources of who
+    /// has their own, not even while it is away.
+    var shown: [[UInt32]] {
+        players.indices.map { i in
+            let seat = UInt8(i)
+            let secret = resources && seat != mySeat && (guests.contains(seat) || seats.values.contains(seat))
+            return secret ? [] : has(seat)
+        }
+    }
+
     func money(_ seat: UInt8) -> UInt32 { has(seat).first ?? 0 }
 
     /// The seats with an iPhone connected, this one's among them.
@@ -301,9 +341,11 @@ final class Tabletop: NSObject {
         return [0] + guests
     }
 
+    private static var measures: Bool { NISession.deviceCapabilities.supportsPreciseDistanceMeasurement }
+
     /// It can tell which iPhone is brought close, and there is one for `to`.
     func canFeel(_ to: Pitch.Target) -> Bool {
-        NISession.deviceCapabilities.supportsPreciseDistanceMeasurement && here.contains { fits($0, to) }
+        Self.measures && here.contains { fits($0, to) }
     }
 
     private func fits(_ seat: UInt8, _ to: Pitch.Target) -> Bool {
@@ -326,10 +368,8 @@ final class Tabletop: NSObject {
     func wake() {
         guard !awake else { return }
         awake = true
-        if let game = store.current {
-            if let old: Hosted = saved("hosted"), old.game == game.started {
-                host(game)
-            }
+        if store.current != nil {
+            open()
         } else if joined != nil || looking {
             browse()
         }
@@ -354,8 +394,13 @@ final class Tabletop: NSObject {
 
     // MARK: Keeping the game
 
+    /// A game of money or resources can be joined from the start.
+    private func open() {
+        if awake, let game = store.current, game.kind != .detective { host(game) }
+    }
+
     /// Lets other iPhones find this game.
-    func host(_ game: GameInfo) {
+    private func host(_ game: GameInfo) {
         guard hosting != game.started else { return }
         dropGuests()
         hosting = game.started
@@ -368,7 +413,21 @@ final class Tabletop: NSObject {
             arrived: { [weak self] in self?.arrived($0) })
     }
 
-    func stopHosting() {
+    /// The rest leave the game: to be back, they come in again.
+    func putOut() {
+        seats = [:]
+        saveHosted()
+        for link in links {
+            free(link)
+            link.phone = nil
+            // The other one closes it, once it knows.
+            link.wire.send(.refused)
+        }
+        broadcast()
+        keepScreenOn()
+    }
+
+    private func stopHosting() {
         dropGuests()
         hosting = nil
         seats = [:]
@@ -382,7 +441,12 @@ final class Tabletop: NSObject {
         let old = links
         links = []
         guests = []
-        for link in old { link.wire.close() }
+        for link in old {
+            link.feeler?.session.invalidate()
+            link.wire.close()
+        }
+        knocks = []
+        knock = nil
         if hosting != nil {
             pending = [:]
             forgetQuestions()
@@ -406,6 +470,7 @@ final class Tabletop: NSObject {
         // It ends when the place is sold.
         if let sale = bidding, store.current == nil || estate?.deeds[Int(sale.place)].owner != nil { bidding = nil }
         if robbing != nil && store.current == nil { robbing = nil }
+        open()
         guard let hosting else { return }
         guard let game = kept else {
             stopHosting()
@@ -424,11 +489,15 @@ final class Tabletop: NSObject {
     }
 
     private func shared(_ game: GameInfo, _ seat: UInt8?) -> SharedGame {
-        SharedGame(
-            id: game.started, name: game.name, resources: game.kind == .resources, players: game.players,
-            has: store.board(game.index).has, estate: store.estate(game.index),
+        let has = store.board(game.index).has
+        let secret = game.kind == .resources
+        return SharedGame(
+            id: game.started, name: game.name, resources: secret, players: game.players,
+            has: secret ? has.indices.map { seat.map(Int.init) == $0 ? has[$0] : [] } : has,
+            cards: secret ? has.map { $0.reduce(0, +) } : [], estate: store.estate(game.index),
             placeNames: game.board ? store.placeNames : [], auction: bidding,
-            villages: store.villages(game.index), robber: robbing, out: Array(store.board(game.index).out),
+            villages: store.villages(game.index), robber: robbing,
+            out: Array(store.board(game.index).out),
             here: here, seat: seat, over: game.finished, winner: game.winner)
     }
 
@@ -455,12 +524,59 @@ final class Tabletop: NSObject {
         wire.start()
     }
 
-    private func letIn(_ link: Link, _ phone: String) {
-        guard link.phone == nil else { return }
-        guard inviting || seats[phone] != nil else {
+    private func arrived(_ phone: String, back: Bool, _ link: Link) {
+        guard link.phone == nil, link.outside == nil else { return }
+        if seats[phone] != nil {
+            letIn(link, phone)
+        } else if back {
             link.wire.send(.refused)
-            return
+        } else {
+            for old in links where old.outside == phone {
+                old.wire.close()
+                drop(old)
+            }
+            link.outside = phone
+            link.wire.send(.door(near: Self.measures))
         }
+    }
+
+    /// Bringing it close is asking and being let in.
+    private func feelOutside(_ link: Link, _ data: Data) {
+        guard Self.measures, let token = Self.token(data) else { return }
+        link.feeler?.session.invalidate()
+        let feeler = Feeler(asking: false)
+        feeler.session.delegate = self
+        feeler.peer = token
+        link.feeler = feeler
+        if let mine = Self.data(feeler.session) { link.wire.send(.token(seat: 0, data: mine, reply: true)) }
+        feeler.session.run(NINearbyPeerConfiguration(peerToken: token))
+    }
+
+    /// Says yes or no to the iPhone that asks to come in.
+    func answerKnock(_ yes: Bool) {
+        let link = links.first { $0.id == knock }
+        if let id = knock { forgetKnock(id) }
+        guard let link, let phone = link.outside else { return }
+        if yes { letIn(link, phone) } else { link.wire.send(.refused) }
+    }
+
+    private func forgetKnock(_ id: UUID) {
+        knocks.removeAll { $0 == id }
+        guard knock == id else { return }
+        knock = nil
+        // As with the questions.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.nextKnock() }
+    }
+
+    private func nextKnock() {
+        if knock == nil { knock = knocks.first }
+    }
+
+    private func letIn(_ link: Link, _ phone: String) {
+        link.outside = nil
+        link.feeler?.session.invalidate()
+        link.feeler = nil
+        forgetKnock(link.id)
         // The same iPhone, back before its old connection was given up.
         for old in links where old.phone == phone {
             old.wire.close()
@@ -475,6 +591,14 @@ final class Tabletop: NSObject {
 
     private func drop(_ link: Link) {
         links.removeAll { $0 === link }
+        link.feeler?.session.invalidate()
+        link.feeler = nil
+        forgetKnock(link.id)
+        free(link)
+    }
+
+    /// Its seat, and what waited for it.
+    private func free(_ link: Link) {
         guard let seat = link.seat else { return }
         for q in pending.values {
             if q.by == seat {
@@ -484,11 +608,22 @@ final class Tabletop: NSObject {
                 tell(q.by, q.id, .lost)
             }
         }
+        link.seat = nil
     }
 
     private func got(_ message: Message, _ link: Link) {
-        if case .hello(let phone) = message {
-            letIn(link, phone)
+        if case .hello(let phone, let back) = message {
+            arrived(phone, back: back, link)
+            return
+        }
+        if link.outside != nil {
+            switch message {
+            case .token(_, let data, _): feelOutside(link, data)
+            case .knock:
+                if !knocks.contains(link.id) { knocks.append(link.id) }
+                nextKnock()
+            default: break
+            }
             return
         }
         guard link.phone != nil else { return }
@@ -514,7 +649,7 @@ final class Tabletop: NSObject {
             } else {
                 self.link(seat)?.wire.send(.token(seat: by, data: data, reply: reply))
             }
-        case .refused, .game, .asked, .withdrawn, .result, .hello, .sit: break
+        case .refused, .door, .game, .asked, .withdrawn, .result, .hello, .knock, .sit: break
         }
     }
 
@@ -533,8 +668,13 @@ final class Tabletop: NSObject {
     /// Asks whoever has to say yes: the other side, or this iPhone for the
     /// bank and for who has no iPhone.
     private func weigh(_ q: Question) {
-        guard !q.offer.isEmpty, q.with != q.by else {
+        guard !q.offer.isEmpty || q.job == .steal, q.with != q.by else {
             tell(q.by, q.id, .lost)
+            return
+        }
+        // The robber, and what the bank gives for nothing.
+        if q.job == .steal || q.by == nil && q.offer.gets.isEmpty {
+            tell(q.by, q.id, make(q))
             return
         }
         if let other = pending.values.first(where: { $0.by == q.with && $0.with == q.by }) {
@@ -574,9 +714,20 @@ final class Tabletop: NSObject {
 
     private func make(_ q: Question) -> Outcome {
         guard let game = kept else { return .lost }
-        if let job = q.job {
+        switch q.job {
+        case .work(let place, let work)?:
             guard let by = q.by, q.with == nil else { return .notAllowed }
-            return perform(.work(place: job.place, work: job.work), by)
+            return perform(.work(place: place, work: work), by)
+        case .build(let step)?:
+            guard let by = q.by, q.with == nil else { return .notAllowed }
+            return store.step(step, by: by, in: game.index)
+        case .steal?:
+            guard let robbing, robbing.by == q.by, robbing.paid, let from = q.with, victims.contains(from)
+            else { return .notAllowed }
+            let outcome = store.steal(from: from, to: robbing.by, in: game.index)
+            if outcome == .done { stopRobber() }
+            return outcome
+        case nil: break
         }
         func party(_ seat: UInt8?) -> Party { seat.map { .player(seat: $0) } ?? .bank }
         let (by, with) = (party(q.by), party(q.with))
@@ -623,18 +774,26 @@ final class Tabletop: NSObject {
         if joined == nil { hangUp() }
     }
 
+    /// Goes to a game: with only one around, on its own.
     func join(_ game: Found) {
-        guard line == nil else { return }
+        guard joining != game.game else { return }
+        line?.close()
+        cutOff()
         let wire = Wire(to: game)
         line = wire
         joining = game.game
-        turnedDown = false
         wire.opened = { [weak self, weak wire] in
-            if let self { wire?.send(.hello(phone: phone)) }
+            if let self { wire?.send(.hello(phone: phone, back: joined != nil)) }
         }
         wire.got = { [weak self] in self?.got($0) }
         wire.closed = { [weak self] in self?.cut() }
         wire.start()
+    }
+
+    /// Asks to come in, where bringing it close does not work.
+    func askToJoin() {
+        turnedDown = false
+        if line?.send(.knock) == true { door = .asked }
     }
 
     func sit(_ seat: UInt8) { line?.send(.sit(seat: seat)) }
@@ -657,9 +816,12 @@ final class Tabletop: NSObject {
 
     private func saw(_ games: [Found]) {
         found = games
-        guard let joined, !joined.over, line == nil, let mine = games.first(where: { $0.game == joined.id })
-        else { return }
-        join(mine)
+        guard line == nil else { return }
+        if let joined {
+            if !joined.over, let mine = games.first(where: { $0.game == joined.id }) { join(mine) }
+        } else if looking, games.count == 1 {
+            join(games[0])
+        }
     }
 
     private func hangUp() {
@@ -673,7 +835,6 @@ final class Tabletop: NSObject {
 
     /// The connection ended on its own: it is looked for again.
     private func cut() {
-        turnedDown = offered == nil && !connected && looking
         line = nil
         cutOff()
         keepScreenOn()
@@ -686,6 +847,7 @@ final class Tabletop: NSObject {
         connected = false
         joining = nil
         offered = nil
+        closeDoor()
         if store.current == nil && joined != nil {
             // What is ready to be proposed goes on once it is back.
             for seat in feelers.keys { stopFeeler(seat) }
@@ -694,13 +856,32 @@ final class Tabletop: NSObject {
         }
     }
 
+    private func closeDoor() {
+        if door == .near || door == .asked { stopFeeler(0) }
+        door = nil
+    }
+
     private func got(_ message: Message) {
         switch message {
         case .refused:
+            guard joined == nil else {
+                // Out of the game it was in.
+                leave()
+                return
+            }
+            turnedDown = true
             line?.close()
             cut()
+        case .door(let near):
+            door = near && Self.measures ? .near : .asking
+            if door == .near {
+                startFeeler(0, asking: false)
+                sendToken(0, reply: false)
+            }
         case .game(let game):
             joining = nil
+            turnedDown = false
+            closeDoor()
             guard game.seat != nil else {
                 // It has to say who it is, again if the seat was taken.
                 offered = game
@@ -725,7 +906,7 @@ final class Tabletop: NSObject {
         case .withdrawn(let id): unask(id)
         case .result(let id, let outcome): ended(id, outcome)
         case .token(let seat, let data, let reply): felt(seat, data, reply)
-        case .hello, .sit, .ask, .withdraw, .answer, .act, .bid: break
+        case .hello, .knock, .sit, .ask, .withdraw, .answer, .act, .bid: break
         }
     }
 
@@ -743,6 +924,9 @@ final class Tabletop: NSObject {
     /// This iPhone decides for that player: its own, and on the one that
     /// keeps the game, those without an iPhone.
     func runs(_ seat: UInt8) -> Bool { seat == mySeat || (!isGuest && !here.contains(seat)) }
+
+    /// To propose for that player.
+    func by(_ seat: UInt8) -> Pitch.Side { seat == mySeat ? .me : .seat(seat) }
 
     func propose(_ pitch: Pitch, with seat: UInt8?) {
         stopFeeling()
@@ -842,26 +1026,13 @@ final class Tabletop: NSObject {
     // On the iPhone that keeps the game.
     private func perform(_ act: Act, _ seat: UInt8) -> Outcome {
         guard let game = store.current else { return .lost }
-        let me = Party.player(seat: seat)
-        func pay(_ from: Party, _ to: Party, _ amounts: [Offer.Amount]) -> Outcome {
-            guard game.kind == .resources, !amounts.isEmpty else { return .notAllowed }
-            return store.make(
-                amounts.map { Transfer(from: from, to: to, resource: $0.resource, amount: $0.amount) }, in: game.index)
-        }
         switch act {
         case .work(let place, let work):
             let deeds = estate?.deeds ?? []
             guard deeds.indices.contains(Int(place)), deeds[Int(place)].owner == seat else { return .notAllowed }
             return store.work(work, on: place, in: game.index)
-        case .step(let step): return store.step(step, by: seat, in: game.index)
-        case .take(let amounts): return pay(.bank, me, amounts)
-        case .swap(let give, let get, let rate):
-            guard game.kind == .resources, (2...4).contains(rate), give != get else { return .notAllowed }
-            return store.make(
-                [
-                    Transfer(from: me, to: .bank, resource: give, amount: rate),
-                    Transfer(from: .bank, to: me, resource: get, amount: 1),
-                ], in: game.index)
+        case .step(let step):
+            return StepKind.paid.contains(step) ? .notAllowed : store.step(step, by: seat, in: game.index)
         case .robber(let knight):
             guard robbing == nil, let villages else { return .notAllowed }
             if knight && villages[Int(seat)].cards > 0 { _ = store.step(.play, by: seat, in: game.index) }
@@ -874,26 +1045,21 @@ final class Tabletop: NSObject {
             broadcast()
             return .done
         case .discard(let amounts):
-            guard let owes = robbing?.owes[Int(seat)], owes > 0,
+            guard game.kind == .resources, let owes = robbing?.owes[Int(seat)], owes > 0,
                   amounts.reduce(0, { $0 + UInt64($1.amount) }) == UInt64(owes)
             else { return .notAllowed }
-            let outcome = pay(me, .bank, amounts)
+            let outcome = store.make(
+                amounts.map { Transfer(from: .player(seat: seat), to: .bank, resource: $0.resource, amount: $0.amount) },
+                in: game.index)
             if outcome == .done {
                 robbing?.owes[Int(seat)] = 0
                 broadcast()
             }
             return outcome
-        case .steal(let victim):
-            guard let robbing, robbing.by == seat, victim != seat, robbing.owes.allSatisfy({ $0 == 0 })
-            else { return .notAllowed }
-            var outcome = Outcome.done
-            if let victim {
-                let cards = has(victim).enumerated().flatMap { Array(repeating: UInt8($0.offset), count: Int($0.element)) }
-                guard let card = cards.randomElement() else { return .notEnough }
-                outcome = pay(.player(seat: victim), me, [Offer.Amount(resource: card, amount: 1)])
-            }
+        case .nobody:
+            guard let robbing, robbing.by == seat, robbing.paid else { return .notAllowed }
             stopRobber()
-            return outcome
+            return .done
         case .bankrupt(let to):
             let outcome = store.bankrupt(seat, to: to.map { .player(seat: $0) } ?? .bank, in: game.index)
             // The bid of who is out does not count.
@@ -995,21 +1161,27 @@ final class Tabletop: NSObject {
     }
 
     private func sendToken(_ seat: UInt8, reply: Bool) {
-        guard let token = feelers[seat]?.session.discoveryToken,
-              let data = try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
-        else { return }
-        if isGuest {
+        guard let session = feelers[seat]?.session, let data = Self.data(session) else { return }
+        if store.current == nil {
             line?.send(.token(seat: seat, data: data, reply: reply))
         } else {
             link(seat)?.wire.send(.token(seat: 0, data: data, reply: reply))
         }
     }
 
+    private static func data(_ session: NISession) -> Data? {
+        session.discoveryToken.flatMap {
+            try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true)
+        }
+    }
+
+    private static func token(_ data: Data) -> NIDiscoveryToken? {
+        try? NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, from: data)
+    }
+
     /// The other iPhone's token: with it, each one measures the other.
     private func felt(_ seat: UInt8, _ data: Data, _ reply: Bool) {
-        guard NISession.deviceCapabilities.supportsPreciseDistanceMeasurement,
-              let token = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, from: data)
-        else { return }
+        guard Self.measures, let token = Self.token(data) else { return }
         if !reply {
             // Its earlier wait, if any, is over: that one has a new session.
             if feelers[seat]?.asking != true { startFeeler(seat, asking: false) }
@@ -1022,7 +1194,12 @@ final class Tabletop: NSObject {
     }
 
     private func measured(_ session: NISession, _ distance: Float) {
-        guard distance < Self.close, let pitch = ready,
+        guard distance < Self.close else { return }
+        if let link = links.first(where: { $0.feeler?.session === session }), let phone = link.outside {
+            letIn(link, phone)
+            return
+        }
+        guard let pitch = ready,
               let seat = feelers.first(where: { $0.value.session === session && $0.value.asking })?.key
         else { return }
         propose(pitch, with: pitch.to == .bank ? nil : seat)
@@ -1030,6 +1207,10 @@ final class Tabletop: NSObject {
 
     /// The other iPhone stopped measuring, or went out of reach.
     private func lost(_ session: NISession, ended: Bool) {
+        if let feeler = links.lazy.compactMap(\.feeler).first(where: { $0.session === session }) {
+            if !ended, let peer = feeler.peer { session.run(NINearbyPeerConfiguration(peerToken: peer)) }
+            return
+        }
         guard let (seat, feeler) = feelers.first(where: { $0.value.session === session }) else { return }
         if !ended {
             if let configuration = session.configuration { session.run(configuration) }

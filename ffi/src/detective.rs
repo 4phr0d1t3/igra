@@ -6,7 +6,7 @@ use igra_core::play::Action;
 use igra_core::{Game, Kind, Mark, Play, Sheet, Suggestion};
 
 use crate::error::{Result, ShelfError};
-use crate::model::{CardMark, CardSheet, Square, SuggestionInput};
+use crate::model::{CardMark, CardSheet, HandInfo, Square, SuggestionInput};
 use crate::shelf::{Shelf, State};
 
 #[uniffi::export]
@@ -21,6 +21,10 @@ impl Shelf {
         detective(g)?;
         let players = s.player_count(game);
         let (said, by_hand) = s.written(game, plays)?;
+        let given: Vec<(u8, u8)> = said
+            .iter()
+            .filter_map(|s| Some((s.asker, s.given(g.hand)?)))
+            .collect();
         let sheet = Sheet::new(players, g.hand, g.extra, &said, &by_hand);
 
         let open: Vec<(u32, Suggestion)> = numbers(&said)
@@ -49,6 +53,16 @@ impl Shelf {
                 mark: mark.into(),
                 numbers,
                 own: own(seat, card),
+                seen: given.contains(&(seat, card)),
+            }
+        };
+        let count = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
+        let hand = |seat: u8| {
+            let (known, fewest, most) = sheet.hand(seat);
+            HandInfo {
+                known: count(known),
+                fewest: count(fewest),
+                most: count(most),
             }
         };
         let cards = || (0u8..).take(CARDS);
@@ -61,8 +75,10 @@ impl Shelf {
                     mark: sheet.mark(HIDDEN, card).into(),
                     numbers: Vec::new(),
                     own: own(HIDDEN, card),
+                    seen: false,
                 })
                 .collect(),
+            hands: (0u8..).take(players).map(hand).collect(),
             solution: sheet.solution().to_vec(),
             conflict: sheet.conflict,
         })
@@ -168,7 +184,8 @@ impl State {
                 Action::Move(_)
                 | Action::Work { .. }
                 | Action::Out { .. }
-                | Action::Step { .. } => {}
+                | Action::Step { .. }
+                | Action::Steal { .. } => {}
             }
         }
         Ok((said, by_hand))

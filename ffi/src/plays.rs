@@ -102,6 +102,7 @@ impl Shelf {
                     seat,
                     step: step.into(),
                 },
+                Action::Steal { from, to, .. } => PlayDetail::Steal { from, to },
             };
             plays.push(PlayInfo {
                 time: play.time,

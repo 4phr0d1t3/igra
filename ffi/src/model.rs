@@ -143,6 +143,8 @@ pub struct Square {
     pub numbers: Vec<u32>,
     /// Marked by the user's hand, and not only worked out.
     pub own: bool,
+    /// The user showed this card of theirs to that player.
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -172,12 +174,23 @@ impl From<CardMark> for Mark {
     }
 }
 
+/// How many cards of a player are known, of those they were dealt: between
+/// `fewest` and `most`, if it is not known who has one more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct HandInfo {
+    pub known: u8,
+    pub fewest: u8,
+    pub most: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CardSheet {
     /// By card (0 to 20), then by seat.
     pub squares: Vec<Vec<Square>>,
     /// Whether each card is one of the hidden ones.
     pub hidden: Vec<Square>,
+    /// By seat.
+    pub hands: Vec<HandInfo>,
     /// The hidden suspect, weapon and room, those already known.
     pub solution: Vec<Option<u8>>,
     /// Something written down cannot be.
@@ -211,6 +224,8 @@ pub enum PlayDetail {
     Out { seat: u8, transfers: Vec<Transfer> },
     /// What a player built, with its cost paid.
     Step { seat: u8, step: StepKind },
+    /// A card, without saying which: only the two of them know.
+    Steal { from: u8, to: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

@@ -71,7 +71,6 @@ struct SheetButton: View {
 /// for is theirs.
 struct DealForm: View {
     @Environment(Tabletop.self) private var table
-    @Environment(\.dismiss) private var dismiss
     let deal: Deal
 
     @State private var amount: UInt32?
@@ -82,7 +81,6 @@ struct DealForm: View {
     @State private var other: UInt8?
     @State private var theirs = Half()
     @State private var mine = Half()
-    @State private var choosing = false
     @FocusState private var typing: Bool
 
     /// One side of a trade on the board.
@@ -156,17 +154,7 @@ struct DealForm: View {
         }
         .onAppear { typing = deal != .trade }
         .navigationTitle(deal.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Next") { choosing = true }
-                    .disabled(pitch.offer.isEmpty)
-            }
-        }
-        .navigationDestination(isPresented: $choosing) { WhoPage(pitch: pitch) }
+        .modifier(NextButtons(pitch: pitch, ready: !pitch.offer.isEmpty))
     }
 
     /// Money, and what the player has that can change hands.
@@ -222,6 +210,28 @@ struct DealForm: View {
     }
 }
 
+/// Goes from choosing what to bringing the iPhones close.
+struct NextButtons: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    let pitch: Pitch
+    let ready: Bool
+    @State private var choosing = false
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Next") { choosing = true }.disabled(!ready)
+                }
+            }
+            .navigationDestination(isPresented: $choosing) { WhoPage(pitch: pitch) }
+    }
+}
+
 /// What is proposed, and with whom.
 struct WhoPage: View {
     @Environment(Tabletop.self) private var table
@@ -234,8 +244,16 @@ struct WhoPage: View {
                 if let rent = pitch.rent {
                     LabeledContent("Rent") { Text(verbatim: Site.name(rent, table.placeNames)) }
                 }
-                if let job = pitch.job {
-                    LabeledContent(job.work.title) { Text(verbatim: Site.name(job.place, table.placeNames)) }
+                switch pitch.job {
+                case .work(let place, let work)?:
+                    LabeledContent(work.title) { Text(verbatim: Site.name(place, table.placeNames)) }
+                case .build(let step)?:
+                    Label { Text(step.title) } icon: { Image(systemName: step.icon) }
+                case .steal?:
+                    if case .seat(let from) = pitch.to {
+                        Label("Take a card from \(table.name(from))", systemImage: "hand.raised")
+                    }
+                case nil: EmptyView()
                 }
             }
             CloseRows(pitch: pitch)
@@ -245,7 +263,10 @@ struct WhoPage: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var title: LocalizedStringKey { pitch.to == .bank ? "Bank" : "With whom?" }
+    private var title: LocalizedStringKey {
+        if pitch.job == .steal { return "Robber" }
+        return pitch.to == .bank ? "Bank" : "With whom?"
+    }
 }
 
 /// While `pitch` is on screen, the first iPhone brought close gets it.
@@ -298,23 +319,14 @@ struct CloseRows: View {
             let named = targets.filter { !felt.contains($0) }
             if close {
                 Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: "iphone.radiowaves.left.and.right")
-                            .font(.system(size: 52))
-                            .foregroundStyle(.tint)
-                            .symbolEffect(.pulse)
-                        Text(pitch.to == .bank ? bank : player)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    BringClose(text: pitch.to == .bank ? bank : player)
                     DisclosureGroup("If it doesn't work, choose who") {
                         ForEach(felt, id: \.self) { who($0) }
                     }
                 }
             }
             if !named.isEmpty {
-                Section(close ? without : choose) {
+                Section(close && !named.contains(table.mySeat) ? without : choose) {
                     ForEach(named, id: \.self) { who($0) }
                 }
             }
@@ -338,7 +350,10 @@ struct CloseRows: View {
         }
     }
 
-    private func isHere(_ seat: UInt8?) -> Bool { seat.map(table.here.contains) ?? (pitch.to == .bank) }
+    /// With an iPhone to bring close: this one's player has none.
+    private func isHere(_ seat: UInt8?) -> Bool {
+        seat.map { $0 != table.mySeat && table.here.contains($0) } ?? (pitch.to == .bank)
+    }
 
     private func who(_ seat: UInt8?) -> some View {
         Button {
@@ -455,7 +470,12 @@ struct QuestionAlert: ViewModifier {
     private func lines(_ q: Question) -> String {
         let (by, with) = (table.name(q.by), table.name(q.with))
         var lines: [String] = []
-        if let job = q.job { lines.append("\(String(localized: job.work.words)): \(Site.name(job.place, table.placeNames))") }
+        switch q.job {
+        case .work(let place, let work)?:
+            lines.append("\(String(localized: work.words)): \(Site.name(place, table.placeNames))")
+        case .build(let step)?: lines.append(String(localized: step.title))
+        case .steal?, nil: break
+        }
         if let rent = q.rent { lines.append(String(localized: "Rent: \(Site.name(rent, table.placeNames))")) }
         if !q.offer.gives.isEmpty { lines.append("\(by) → \(with): \(table.text(q.offer.gives))") }
         if !q.offer.gets.isEmpty { lines.append("\(with) → \(by): \(table.text(q.offer.gets))") }
@@ -463,55 +483,25 @@ struct QuestionAlert: ViewModifier {
     }
 }
 
-/// On the iPhone that keeps the game: who is connected. While it is open,
-/// new iPhones can come in.
-struct InviteView: View {
-    @Environment(Store.self) private var store
+/// Another iPhone wants to come in the game, and it was not brought close.
+struct KnockAlert: ViewModifier {
     @Environment(Tabletop.self) private var table
-    @Environment(\.dismiss) private var dismiss
-    let index: UInt32
+    var active = true
 
-    var body: some View {
-        List {
-            if let game = store.game(index) {
-                Section {
-                    ForEach(game.seats, id: \.self) { seat in
-                        LabeledContent {
-                            if seat == 0 {
-                                Text("This iPhone")
-                            } else if table.here.contains(seat) {
-                                Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                            } else {
-                                Text("Not connected")
-                            }
-                        } label: {
-                            Text(verbatim: game.name(seat))
-                        }
-                    }
-                } footer: {
-                    Text("On each iPhone, open Igra and touch Join a game. Keep Igra open while you play.")
-                }
-                if table.denied { Section { DeniedRows() } }
-                Section {
-                    Button("Disconnect everyone", role: .destructive) {
-                        table.stopHosting()
-                        dismiss()
-                    }
-                }
-            }
+    func body(content: Content) -> some View {
+        content.alert(
+            "Someone wants to join the game",
+            // One at a time with the proposals.
+            isPresented: Binding(get: { active && table.knock != nil && table.question == nil }, set: { _ in })
+        ) {
+            Button("Accept") { table.answerKnock(true) }
+            Button("Decline", role: .cancel) { table.answerKnock(false) }
         }
-        .onAppear {
-            guard let game = store.game(index), !game.finished else { return }
-            table.host(game)
-            table.inviting = true
-        }
-        .onDisappear { table.inviting = false }
-        .navigationTitle("Connect iPhones")
-        .closeButton { dismiss() }
     }
 }
 
-/// On the other iPhones: finds the game, and says who this one is.
+/// On the other iPhones: comes in the game by bringing it close to the one
+/// that keeps it, and says who this one is.
 struct JoinView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
@@ -527,38 +517,68 @@ struct JoinView: View {
                 }
             } else {
                 if table.denied { Section { DeniedRows() } }
-                Section {
-                    ForEach(table.found) { game in
-                        Button {
-                            table.join(game)
-                        } label: {
-                            LabeledContent {
-                                if table.joining == game.game { ProgressView() }
-                            } label: {
-                                Text(verbatim: game.name)
+                if table.found.count > 1 {
+                    Section("Choose the game") {
+                        ForEach(table.found) { game in
+                            Button { table.join(game) } label: {
+                                LabeledContent {
+                                    if table.joining == game.game { Image(systemName: "checkmark") }
+                                } label: {
+                                    Text(verbatim: game.name)
+                                }
                             }
                         }
-                        .disabled(table.joining != nil)
                     }
-                    if table.found.isEmpty {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Looking for games nearby…").foregroundStyle(.secondary)
-                        }
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if table.turnedDown { Text("Couldn't join.").foregroundStyle(.red) }
-                        Text("On the iPhone that keeps the game, open Connect iPhones and leave it open. Wi-Fi has to be on, without any network.")
-                    }
+                }
+                Section { state } footer: {
+                    if table.turnedDown { Text("They said no.").foregroundStyle(.red) }
                 }
             }
         }
         .onAppear { table.look() }
         .onDisappear { table.stopLooking() }
         .onChange(of: table.joined?.id) { _, now in if now != nil { dismiss() } }
+        .sensoryFeedback(.success, trigger: table.offered?.id) { _, now in now != nil }
         .navigationTitle("Join a game")
         .closeButton { dismiss() }
+    }
+
+    @ViewBuilder
+    private var state: some View {
+        switch table.door {
+        case .near?:
+            BringClose(text: "Bring your iPhone close to the one that keeps the game.")
+            Button("If it doesn't work, ask to join") { table.askToJoin() }
+        case .asking?:
+            Button("Ask to join") { table.askToJoin() }
+        case .asked?: waiting("Waiting for them to accept…")
+        case nil:
+            if table.found.count < 2 || table.joining != nil { waiting("Looking for games nearby…") }
+        }
+    }
+
+    private func waiting(_ what: LocalizedStringKey) -> some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text(what).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The gesture, as a picture.
+struct BringClose: View {
+    let text: LocalizedStringKey
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "iphone.radiowaves.left.and.right")
+                .font(.system(size: 52))
+                .foregroundStyle(.tint)
+                .symbolEffect(.pulse)
+            Text(text).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
     }
 }
 

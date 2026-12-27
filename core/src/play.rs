@@ -5,7 +5,7 @@
 //! |--------|----------|--------------------------------------------------|
 //! | 0      | flags    | u8: 1 used, 2 done together with the one before  |
 //! | 1      | kind     | u8: 0 move, 1 suggestion, 2 mark, 3 work,        |
-//! |        |          | 4 out, 5 step                                    |
+//! |        |          | 4 out, 5 step, 6 steal                           |
 //! | 2..8   | seats    | see below                                        |
 //! | 8..16  | time     | i64: Unix time                                   |
 //! | 16..20 | amount   | u32: how much moves (move)                       |
@@ -19,6 +19,7 @@
 //! | work       | place  | what    |          |        |        |       |
 //! | out        | seat   |         |          |        |        |       |
 //! | step       | seat   | what    |          |        |        |       |
+//! | steal      | from   | to      | resource |        |        |       |
 //!
 //! 255 is the bank in a move, nobody or an unknown card in a suggestion, and
 //! the hidden cards in a mark.
@@ -28,6 +29,7 @@ use std::io;
 use crate::cards::{CARDS, HIDDEN, Mark, Suggestion};
 use crate::estate::{PLACES, Work};
 use crate::game::MAX_PLAYERS;
+use crate::purse::MAX_RESOURCES;
 use crate::store::invalid;
 use crate::table::{Slot, USED, field, put};
 use crate::village::Step;
@@ -69,6 +71,12 @@ pub enum Action {
     Step {
         seat: u8,
         step: Step,
+    },
+    /// One card because of the robber, which only the two of them know.
+    Steal {
+        from: u8,
+        to: u8,
+        resource: u8,
     },
 }
 
@@ -116,6 +124,10 @@ impl Slot for Play {
             Action::Step { seat, step } => {
                 b[1] = 5;
                 put(&mut b, 2, [seat, step as u8]);
+            }
+            Action::Steal { from, to, resource } => {
+                b[1] = 6;
+                put(&mut b, 2, [from, to, resource]);
             }
         }
         b
@@ -184,6 +196,11 @@ impl Slot for Play {
                 };
                 Action::Step { seat: who, step }
             }
+            6 if seat(b[2]) && seat(b[3]) && usize::from(b[4]) < MAX_RESOURCES => Action::Steal {
+                from: b[2],
+                to: b[3],
+                resource: b[4],
+            },
             _ => return Err(invalid("unknown play")),
         };
         Ok(Self {
@@ -233,6 +250,11 @@ mod tests {
                 seat: 5,
                 step: Step::LargestArmy,
             },
+            Action::Steal {
+                from: 3,
+                to: 0,
+                resource: 4,
+            },
         ];
         for (joined, action) in actions.into_iter().enumerate() {
             let play = Play {
@@ -269,7 +291,15 @@ mod tests {
                 work: Work::Build,
             },
         };
-        for (kind, seat, what) in [(3, 28, 0), (3, 0, 4), (4, 8, 0), (5, 8, 0), (5, 0, 8)] {
+        for (kind, seat, what) in [
+            (3, 28, 0),
+            (3, 0, 4),
+            (4, 8, 0),
+            (5, 8, 0),
+            (5, 0, 8),
+            (6, 8, 0),
+            (6, 0, 8),
+        ] {
             let mut b = work.to_bytes();
             put(&mut b, 1, [kind, seat, what]);
             assert!(Play::from_bytes(&b).is_err(), "kind {kind}");

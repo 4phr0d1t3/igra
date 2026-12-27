@@ -46,22 +46,28 @@ struct CardRows: View {
             }
             ForEach(Card.groups, id: \.cards) { group in
                 Section(group.title) {
-                    names
+                    names(sheet)
                     ForEach(group.cards, id: \.self) { row($0, sheet) }
                 }
             }
         }
     }
 
-    /// Whose each column is, over the squares.
-    private var names: some View {
-        HStack(spacing: 4) {
+    /// Whose each column is, over the squares, and how many of their cards
+    /// are known.
+    private func names(_ sheet: CardSheet) -> some View {
+        HStack(alignment: .top, spacing: 4) {
             if width != nil { Spacer(minLength: 0) }
             ForEach(game.seats, id: \.self) { seat in
-                Text(verbatim: game.name(seat))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .column(width)
+                VStack(spacing: 2) {
+                    Text(verbatim: game.name(seat))
+                    // The user knows their own.
+                    if seat != 0 { Text(verbatim: sheet.hands[Int(seat)].text).monospacedDigit() }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityElement(children: .combine)
+                .column(width)
             }
             Image(systemName: "questionmark")
                 .accessibilityLabel("Hidden")
@@ -115,7 +121,7 @@ struct CardRows: View {
     /// out, as the user's own column, is not touched.
     @ViewBuilder
     private func cell(_ card: UInt8, _ seat: UInt8?, _ known: Square) -> some View {
-        let face = MarkSquare(mark: known.mark, numbers: known.numbers, width: width, height: Self.square)
+        let face = MarkSquare(mark: known.mark, numbers: known.numbers, seen: known.seen, width: width, height: Self.square)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: seat.map(game.name) ?? String(localized: "Hidden")))
             .accessibilityValue(value(known))
@@ -137,7 +143,8 @@ struct CardRows: View {
     }
 
     private func value(_ known: Square) -> Text {
-        switch known.mark {
+        if known.seen { return Text("You showed them this card") }
+        return switch known.mark {
         case .yes: Text("Has it")
         case .no: Text("Doesn't have it")
         case .unknown: Text(verbatim: known.numbers.map(String.init).joined(separator: ", "))
@@ -145,10 +152,17 @@ struct CardRows: View {
     }
 }
 
-/// A check, a cross, the numbers of the suggestions, or nothing.
+extension HandInfo {
+    /// "2/6", or "2/4–5" if it is not known who has one more.
+    var text: String { "\(known)/\(fewest)" + (fewest == most ? "" : "–\(most)") }
+}
+
+/// A check, a cross, the numbers of the suggestions, or nothing. An eye in
+/// the place of the cross: the user showed them that card.
 struct MarkSquare: View {
     let mark: CardMark
     let numbers: [UInt32]
+    var seen = false
     /// All there is if none.
     let width: CGFloat?
     let height: CGFloat
@@ -162,8 +176,8 @@ struct MarkSquare: View {
                 Glyph(name: "checkmark", size: height)
                     .foregroundStyle(.white)
             case .no:
-                Glyph(name: "xmark", size: height * 0.8)
-                    .foregroundStyle(.secondary)
+                Glyph(name: seen ? "eye.fill" : "xmark", size: height * (seen ? 1 : 0.8))
+                    .foregroundStyle(seen ? Color.primary : Color.secondary)
             case .unknown:
                 Text(verbatim: numbers.map(String.init).joined(separator: " "))
                     .font(numbers.count < 3 ? .title3.weight(.semibold) : .callout.weight(.semibold))

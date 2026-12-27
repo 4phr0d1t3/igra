@@ -43,6 +43,18 @@ pub struct Suggestion {
 }
 
 impl Suggestion {
+    /// The card of the user's `hand` that was shown to the asker: also if it
+    /// was not said, when it could only be one.
+    #[must_use]
+    pub fn given(&self, hand: u32) -> Option<u8> {
+        if self.shower != Some(0) {
+            return None;
+        }
+        let mut mine = self.cards.into_iter().filter(|&c| hand >> c & 1 == 1);
+        self.shown
+            .or_else(|| mine.next().filter(|_| mine.next().is_none()))
+    }
+
     /// Whether it can happen among `players`.
     #[must_use]
     pub fn is_valid(&self, players: usize) -> bool {
@@ -128,6 +140,15 @@ impl Sheet {
     #[must_use]
     pub fn mark(&self, holder: u8, card: u8) -> Mark {
         self.marks[column(holder)][usize::from(card)]
+    }
+
+    /// How many cards of a seat are known, and the fewest and the most they
+    /// can have.
+    #[must_use]
+    pub fn hand(&self, seat: u8) -> (usize, usize, usize) {
+        let seat = usize::from(seat);
+        let known = self.marks[seat].iter().filter(|&&m| m == Mark::Yes);
+        (known.count(), self.dealt[seat].0, self.dealt[seat].1)
     }
 
     /// The hidden suspect, weapon and room, those already known.
@@ -321,6 +342,15 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_showed() {
+        assert_eq!(ask(1, [0, 6, 14], Some(0), Some(6)).given(HAND), Some(6));
+        // Two could be, and then only one.
+        assert_eq!(ask(1, [0, 6, 14], Some(0), None).given(HAND), None);
+        assert_eq!(ask(1, [0, 8, 14], Some(0), None).given(HAND), Some(0));
+        assert_eq!(ask(0, [0, 6, 14], Some(1), Some(14)).given(HAND), None);
+    }
+
+    #[test]
     fn a_number_becomes_a_card_when_the_other_two_are_out() {
         // 1 asks, 2 shows one of 2, 8 and 14 without the user seeing it.
         let first = ask(1, [2, 8, 14], Some(2), None);
@@ -395,6 +425,8 @@ mod tests {
         assert_eq!(sheet.mark(2, 20), Mark::Unknown);
         let sheet = Sheet::new(4, hand, 0b0011, &[], &four);
         assert_eq!(sheet.mark(2, 20), Mark::No);
+        assert_eq!((sheet.hand(2), sheet.hand(1)), ((4, 4, 4), (0, 5, 5)));
+        assert_eq!(Sheet::new(4, hand, 0, &[], &[]).hand(1), (0, 4, 5));
     }
 
     #[test]

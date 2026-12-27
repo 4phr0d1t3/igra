@@ -115,6 +115,12 @@ impl State {
                 Action::Work { place, work } => standing.estate.work(place, work)?,
                 Action::Out { seat } => standing.out[usize::from(seat)] = true,
                 Action::Step { seat, step } => standing.villages.apply(seat, step)?,
+                Action::Steal { from, to, resource } => standing.apply(Move {
+                    from,
+                    to,
+                    resource,
+                    amount: 1,
+                })?,
                 Action::Suggest(_) | Action::Mark { .. } => {}
             }
         }

@@ -539,7 +539,7 @@ struct PlaceView: View {
                             let money = Offer.money(work.amount(info))
                             pitch = Pitch(
                                 offer: work.pays ? Offer(gets: money) : Offer(gives: money), to: .bank,
-                                job: Job(place: place, work: work))
+                                job: .work(place: place, work: work))
                         } else {
                             // The bank is this same iPhone.
                             table.act(.work(place: place, work: work), for: owner)

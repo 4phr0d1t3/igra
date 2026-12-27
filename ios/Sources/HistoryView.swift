@@ -137,6 +137,12 @@ struct PlayRow: View {
                 Text(verbatim: game.name(seat))
                 Text(step.past).font(.subheadline).foregroundStyle(.secondary)
             }
+        case .steal(let from, let to):
+            HStack {
+                Text(verbatim: "\(game.name(from)) → \(game.name(to))")
+                Spacer()
+                Text("One card").fontWeight(.semibold)
+            }
         case .work(let seat, let place, let work, let amount):
             HStack {
                 VStack(alignment: .leading, spacing: 4) {

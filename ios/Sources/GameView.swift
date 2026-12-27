@@ -51,9 +51,6 @@ struct GameView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Undo", systemImage: "arrow.uturn.backward") { store.undo(game.index) }
                     .disabled(store.plays(game.index).isEmpty)
-                if game.kind != .detective {
-                    Button("Connect iPhones", systemImage: "iphone.radiowaves.left.and.right") { nav.sheet = .invite(game.index) }
-                }
             }
         }
     }
@@ -61,6 +58,7 @@ struct GameView: View {
 
 /// The rest of what can be done with the game going on.
 struct GameMenu: View {
+    @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     let game: GameInfo
 
@@ -70,6 +68,9 @@ struct GameMenu: View {
         }
         Button("Note", systemImage: "note.text") { nav.sheet = .note(game.index) }
         Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
+        if table.here.count > 1 {
+            Button("Disconnect everyone", systemImage: "iphone.slash", role: .destructive) { table.putOut() }
+        }
     }
 }
 
@@ -103,13 +104,19 @@ struct TableView: View {
                 Section {
                     // With places, what moves is theirs, not an amount.
                     PlayerCards(
-                        players: game.players, has: store.board(game.index).has, resources: game.kind == .resources,
-                        here: table.here, estate: estate, villages: villages, out: table.out,
-                        touch: estate == nil ? { nav.sheet = .transfer(game.index, $0) } : nil)
+                        players: game.players, has: table.shown, cards: game.players.indices.map { table.cards(UInt8($0)) },
+                        resources: game.kind == .resources, here: table.here, estate: estate, villages: villages, out: table.out,
+                        touch: estate == nil && villages == nil ? { nav.sheet = .transfer(game.index, $0) } : nil)
                 } footer: {
-                    if estate == nil { Text("Touch who pays.") }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if estate == nil && villages == nil { Text("Touch who pays.") }
+                        if table.here.count == 1 {
+                            Text("To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one.")
+                        }
+                    }
                 }
                 if estate != nil { AllPlaces() }
+                if table.denied { Section { DeniedRows() } }
             }
             // Only here: the other iPhones leave the game, not finish it.
             Section {
@@ -158,7 +165,7 @@ struct GuestView: View {
                 }
             }
             Section {
-                PlayerCards(players: game.players, has: game.has, resources: game.resources, here: table.here, estate: game.estate,
+                PlayerCards(players: game.players, has: game.has, cards: game.cards, resources: game.resources, here: table.here, estate: game.estate,
                     villages: game.villages, out: game.out)
             }
             if game.estate != nil && table.connected { AllPlaces() }
@@ -199,7 +206,10 @@ struct GuestMenu: View {
 /// upright, two where they fit.
 struct PlayerCards: View {
     let players: [String]
+    /// Nothing for those whose resources are a secret.
     let has: [[UInt32]]
+    /// How many each one has, to say it then.
+    var cards: [UInt32] = []
     let resources: Bool
     /// The seats with an iPhone connected.
     var here: [UInt8] = []
@@ -221,6 +231,7 @@ struct PlayerCards: View {
             }
         }
         .animation(.default, value: has)
+        .animation(.default, value: cards)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
@@ -263,7 +274,15 @@ struct PlayerCards: View {
             }
             if let estate { places(estate, UInt8(seat)) }
             if let villages, villages.indices.contains(seat) { VillageRow(village: villages[seat]) }
-            if resources {
+            if resources && amounts.isEmpty && cards.indices.contains(seat) {
+                LabeledContent("Cards in hand") {
+                    Text(cards[seat], format: .number)
+                        .font(.headline)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.primary)
+                        .contentTransition(.numericText())
+                }
+            } else if resources {
                 HStack(alignment: .top, spacing: 4) {
                     ForEach(amounts.indices, id: \.self) { resource($0, amounts[$0]) }
                 }
