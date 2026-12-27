@@ -12,28 +12,55 @@ enum Deal: Hashable {
     var icon: String { self == .amount ? "banknote" : "arrow.left.arrow.right" }
 }
 
-/// What this iPhone's player can do in a game of money: buying first, where
-/// there is a board, and writing an amount last. Resources without what is
-/// built only trade.
+/// What a player can do besides the bank's list: buying, where there is a
+/// board, and trading. Without a board, money only has amounts, and
+/// resources only trades.
 struct DealButtons: View {
+    @Environment(Tabletop.self) private var table
     let resources: Bool
     let board: Bool
+    /// This iPhone's player's, or of one who has no iPhone.
+    let seat: UInt8
 
     var body: some View {
-        VStack(spacing: 12) {
-            if board { SheetButton(sheet: .buy, title: "Buy a property", icon: "cart", main: true) }
-            HStack(spacing: 12) {
-                if resources || board { button(.trade) }
-                if !resources { button(.amount) }
+        // On the page of another player, a trade is with them.
+        let mine = seat == table.mySeat
+        HStack(spacing: 12) {
+            if board { SheetButton(sheet: .buy(seat), title: "Buy", icon: "cart", main: true) }
+            if !resources && !board {
+                SheetButton(sheet: .deal(.amount), title: Deal.amount.title, icon: Deal.amount.icon, main: true)
+            } else if mine || table.playing.contains(table.mySeat) {
+                SheetButton(
+                    sheet: .deal(.trade, with: mine ? nil : seat), title: Deal.trade.title, icon: Deal.trade.icon, main: !board)
             }
         }
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
+        .looseRow()
     }
+}
 
-    private func button(_ deal: Deal) -> some View {
-        SheetButton(sheet: .deal(deal), title: deal.title, icon: deal.icon, main: !board)
+extension View {
+    /// Buttons that are the only row of their section: next to a row with a
+    /// background, its corners would be cut.
+    func looseRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+    }
+}
+
+/// An icon and its text for a button in a list: there, a `Label` takes the
+/// color of the app, not seen on a filled button, and sets them far apart.
+struct ButtonLabel: View {
+    let title: Text
+    let icon: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).accessibilityHidden(true)
+            title
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
     }
 }
 
@@ -57,10 +84,7 @@ struct SheetButton: View {
         Button {
             nav.sheet = sheet
         } label: {
-            Label(title, systemImage: icon)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
+            ButtonLabel(title: Text(title), icon: icon).frame(maxWidth: .infinity)
         }
         .controlSize(.large)
     }
@@ -74,10 +98,12 @@ struct DealForm: View {
     let deal: Deal
     /// The player it is with, if one was touched.
     let with: UInt8?
+    /// Whose the amount is: a trade is always this iPhone's player's.
+    let by: UInt8?
 
     @State private var amount: UInt32?
     @State private var paying = false
-    @State private var withBank = false
+    @State private var withBank: Bool
     @State private var gets = [UInt32](repeating: 0, count: Resource.icons.count)
     @State private var gives = [UInt32](repeating: 0, count: Resource.icons.count)
     @State private var other: UInt8?
@@ -96,9 +122,12 @@ struct DealForm: View {
         }
     }
 
-    init(deal: Deal, with: UInt8? = nil) {
+    init(deal: Deal, with: UInt8? = nil, by: UInt8? = nil) {
         self.deal = deal
         self.with = with
+        self.by = by
+        // From the bank's list.
+        _withBank = State(initialValue: by != nil)
         _other = State(initialValue: with)
     }
 
@@ -111,7 +140,7 @@ struct DealForm: View {
         case .amount:
             Pitch(
                 offer: paying ? Offer(gives: Offer.money(amount ?? 0)) : Offer(gets: Offer.money(amount ?? 0)),
-                to: withBank ? .bank : .anyone)
+                to: withBank ? .bank : .anyone, by: table.by(by ?? table.mySeat))
         case .trade where trades:
             Pitch(offer: Offer(gets: theirs.amounts, gives: mine.amounts), to: .seat(partner))
         case .trade:
@@ -152,6 +181,8 @@ struct DealForm: View {
                         Text("A player").tag(false)
                         Text("Bank").tag(true)
                     }
+                } header: {
+                    NameHeader(seat: by)
                 }
                 Section {
                     TextField("Amount", value: $amount, format: .number)
@@ -223,6 +254,16 @@ struct DealForm: View {
                     }))
             }
         }
+    }
+}
+
+/// Whose it is, when it is not this iPhone's player's.
+struct NameHeader: View {
+    @Environment(Tabletop.self) private var table
+    let seat: UInt8?
+
+    var body: some View {
+        if let seat, seat != table.mySeat { Text(verbatim: table.name(seat)) }
     }
 }
 

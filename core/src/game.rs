@@ -7,7 +7,8 @@
 //! | 0      | flags    | u8: 1 used, 2 finished                           |
 //! | 1      | kind     | u8: 0 money, 1 resources, 2 detective            |
 //! | 2      | board    | u8: 1 with the classic board (money), or with    |
-//! |        |          | what each one builds (resources)                 |
+//! |        |          | what each one builds (resources), or with the    |
+//! |        |          | cards left over in the rooms (detective)         |
 //! | 3      | winner   | u8: their seat and 1 more; 0 nobody              |
 //! | 4..8   | name     | u32: id of its text, 0 none: since build 5, none |
 //! | 8..11  | hand     | u24: the user's cards, one bit each (detective)  |
@@ -33,6 +34,7 @@
 
 use std::io;
 
+use crate::cards::Spare;
 use crate::store::invalid;
 use crate::table::{Slot, USED, field, put};
 
@@ -77,7 +79,8 @@ pub struct Game {
     pub length: u32,
     pub note: u32,
     pub start: u32,
-    /// With the places of the classic board, or with what each one builds.
+    /// With the places of the classic board, with what each one builds, or
+    /// with the cards left over in the rooms.
     pub board: bool,
     /// The seat of who won, once finished.
     pub winner: Option<u8>,
@@ -94,6 +97,16 @@ impl Game {
     #[must_use]
     pub fn has_villages(&self) -> bool {
         self.board && self.kind == Kind::Resources
+    }
+
+    /// Where the cards are that are left once everyone has the same.
+    #[must_use]
+    pub fn spare(&self) -> Spare {
+        match (self.board, self.extra) {
+            (true, _) => Spare::Table,
+            (false, 0) => Spare::Unknown,
+            (false, seats) => Spare::Seats(seats),
+        }
     }
 }
 

@@ -25,11 +25,11 @@
 //! as in [`Why`].
 //!
 //! 255 is the bank in a move, nobody or an unknown card in a suggestion, and
-//! the hidden cards in a mark.
+//! the hidden cards in a mark; 254, there, the cards on the table.
 
 use std::io;
 
-use crate::cards::{CARDS, HIDDEN, Mark, Suggestion};
+use crate::cards::{CARDS, HIDDEN, Mark, Suggestion, TABLE};
 use crate::estate::{PLACES, Work};
 use crate::game::MAX_PLAYERS;
 use crate::purse::MAX_RESOURCES;
@@ -221,7 +221,7 @@ impl Slot for Play {
             }
             2 => {
                 let [holder, c, mark] = field(b, 2);
-                if !(seat(holder) || holder == HIDDEN) || !card(c) {
+                if !(seat(holder) || holder == HIDDEN || holder == TABLE) || !card(c) {
                     return Err(invalid("a mark out of the sheet"));
                 }
                 let mark = match mark {

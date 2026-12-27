@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use igra_core::cards::CARDS;
+use igra_core::cards::{CARDS, left_over};
 use igra_core::game::MAX_PLAYERS;
 use igra_core::texts::NO_TEXT;
 use igra_core::{Game, Kind, PlaceName, Play, Player, Settings, Table, Texts};
@@ -85,9 +85,12 @@ impl Shelf {
         if players.iter().any(|p| p.is_empty()) {
             return Err(ShelfError::EmptyName);
         }
+        // Of a detective's cards, only if some are left over.
+        let board = game.board && (kind != Kind::Detective || left_over(count) > 0);
         let (hand, extra) = if kind == Kind::Detective {
-            let hand = hand(&game.hand, count)?;
-            (hand, extra(&game.extra, hand, count)?)
+            let hand = hand(&game.hand, count, board)?;
+            let others: &[u8] = if board { &[] } else { &game.extra };
+            (hand, extra(others, hand, count)?)
         } else {
             (0, 0)
         };
@@ -119,7 +122,7 @@ impl Shelf {
             length: 0,
             note: NO_TEXT,
             start: if kind == Kind::Money { game.start } else { 0 },
-            board: kind != Kind::Detective && game.board,
+            board,
             winner: None,
         })?;
         Ok(index)
@@ -313,8 +316,9 @@ fn looks(given: &[u8], kind: Kind, players: usize) -> Result<Vec<u8>> {
     Ok(looks)
 }
 
-/// The user's cards, one bit each: as many as a player can get.
-fn hand(cards: &[u8], players: usize) -> Result<u32> {
+/// The user's cards, one bit each: as many as a player can get, the same as
+/// the rest if those left over are on the table.
+fn hand(cards: &[u8], players: usize, table: bool) -> Result<u32> {
     let mut hand = 0u32;
     for &card in cards {
         if usize::from(card) >= CARDS {
@@ -322,9 +326,9 @@ fn hand(cards: &[u8], players: usize) -> Result<u32> {
         }
         hand |= 1 << card;
     }
-    let dealt = CARDS - 3;
-    let count = hand.count_ones() as usize;
-    if count < dealt / players || count > dealt.div_ceil(players) {
+    let fewest = (CARDS - 3) / players;
+    let most = fewest + usize::from(!table && left_over(players) > 0);
+    if !(fewest..=most).contains(&(hand.count_ones() as usize)) {
         return Err(ShelfError::InvalidHand);
     }
     Ok(hand)

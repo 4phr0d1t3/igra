@@ -1,12 +1,12 @@
 //! Games of deducing three hidden cards: the sheet, and what goes on it.
 
-use igra_core::cards::{CARDS, HIDDEN};
+use igra_core::cards::{CARDS, HIDDEN, TABLE};
 use igra_core::game::MAX_PLAYERS;
 use igra_core::play::Action;
 use igra_core::{Game, Kind, Mark, Play, Sheet, Suggestion};
 
 use crate::error::{Result, ShelfError};
-use crate::model::{CardMark, CardSheet, HandInfo, Square, SuggestionInput};
+use crate::model::{CardMark, CardSheet, HandInfo, Holder, Square, SuggestionInput};
 use crate::shelf::{Shelf, State};
 
 #[uniffi::export]
@@ -25,7 +25,7 @@ impl Shelf {
             .iter()
             .filter_map(|s| Some((s.asker, s.given(g.hand)?)))
             .collect();
-        let sheet = Sheet::new(players, g.hand, g.extra, &said, &by_hand);
+        let sheet = Sheet::new(players, g.hand, g.spare(), &said, &by_hand);
 
         let numbered: Vec<(u32, Suggestion)> = numbers(&said)
             .into_iter()
@@ -67,19 +67,25 @@ impl Shelf {
             }
         };
         let cards = || (0u8..).take(CARDS);
+        // What nobody has: no numbers, and nobody was shown it.
+        let apart = |holder: u8| -> Vec<Square> {
+            cards()
+                .map(|card| Square {
+                    mark: sheet.mark(holder, card).into(),
+                    numbers: Vec::new(),
+                    own: own(holder, card),
+                    seen: false,
+                })
+                .collect()
+        };
         Ok(CardSheet {
             squares: cards()
                 .map(|card| (0u8..).take(players).map(|p| square(p, card)).collect())
                 .collect(),
-            hidden: cards()
-                .map(|card| Square {
-                    mark: sheet.mark(HIDDEN, card).into(),
-                    numbers: Vec::new(),
-                    own: own(HIDDEN, card),
-                    seen: false,
-                })
-                .collect(),
+            hidden: apart(HIDDEN),
+            table: if g.board { apart(TABLE) } else { Vec::new() },
             hands: (0u8..).take(players).map(hand).collect(),
+            left: hand(TABLE),
             solution: sheet.solution().to_vec(),
             conflict: sheet.conflict,
         })
@@ -103,26 +109,30 @@ impl Shelf {
     }
 
     /// Marks a square by hand, or erases the user's own mark with
-    /// `Unknown`. No seat is the hidden cards. Marking again the square just
-    /// marked is the same play.
+    /// `Unknown`. Marking again the square just marked is the same play.
     ///
     /// # Errors
     /// `NotFound`, `Finished`, or I/O failures.
     pub fn mark(
         &self,
         game: u32,
-        seat: Option<u8>,
+        holder: Holder,
         card: u8,
         mark: CardMark,
         now: i64,
     ) -> Result<()> {
         let mut s = self.lock();
-        detective(s.going_on(game)?)?;
-        let players = s.player_count(game);
-        if usize::from(card) >= CARDS || seat.is_some_and(|p| usize::from(p) >= players) {
+        let g = s.going_on(game)?;
+        detective(g)?;
+        let there = match holder {
+            Holder::Player { seat } => usize::from(seat) < s.player_count(game),
+            Holder::Table => g.board,
+            Holder::Hidden => true,
+        };
+        if usize::from(card) >= CARDS || !there {
             return Err(ShelfError::NotFound);
         }
-        let holder = seat.unwrap_or(HIDDEN);
+        let holder = u8::from(holder);
         let play = Play {
             time: now,
             joined: false,

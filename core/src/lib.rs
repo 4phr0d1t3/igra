@@ -19,7 +19,7 @@ pub mod table;
 pub mod texts;
 pub mod village;
 
-pub use cards::{Mark, Sheet, Suggestion};
+pub use cards::{Mark, Sheet, Spare, Suggestion};
 pub use estate::Estate;
 pub use game::{Game, Kind, Player};
 pub use place::PlaceName;

@@ -4,7 +4,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use igra_core::play::{Action, BANK};
-use igra_core::{Move, Play, Purses, Sheet, Suggestion, Table};
+use igra_core::{Move, Play, Purses, Sheet, Spare, Suggestion, Table};
 
 fn money(c: &mut Criterion) {
     let path = std::env::temp_dir().join(format!("igra-bench-{}.igr", std::process::id()));
@@ -58,7 +58,7 @@ fn sheet(c: &mut Criterion) {
         })
         .collect();
     c.bench_function("deduce a sheet from 60 suggestions", |b| {
-        b.iter(|| Sheet::new(6, 0b111, 0, black_box(&said), &[]));
+        b.iter(|| Sheet::new(6, 0b111, Spare::Unknown, black_box(&said), &[]));
     });
 }
 

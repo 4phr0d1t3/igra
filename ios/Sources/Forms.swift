@@ -76,16 +76,21 @@ struct NewGameForm: View {
     /// The others with one card more than the rest, when 18 does not divide
     /// evenly.
     @State private var extra: Set<UUID> = []
+    /// Those left over stay in the rooms of the board; as it was last time.
+    @AppStorage("leftInRooms") private var inRooms = true
+
+    /// How many are left once everyone has the same.
+    private var left: Int { kind == .detective && !players.isEmpty ? 18 % players.count : 0 }
 
     /// How many cards a player can get: 18 dealt as evenly as they go.
     private var fits: ClosedRange<Int> {
         let n = max(players.count, 1)
-        return (18 / n)...((18 + n - 1) / n)
+        return (18 / n)...(inRooms ? 18 / n : (18 + n - 1) / n)
     }
 
     /// How many of the others got one card more, once the user's hand is in.
     private var extras: Int {
-        guard kind == .detective, fits.contains(hand.count) else { return 0 }
+        guard kind == .detective, !inRooms, fits.contains(hand.count) else { return 0 }
         let more = 18 % players.count
         return hand.count > fits.lowerBound ? more - 1 : more
     }
@@ -137,6 +142,22 @@ struct NewGameForm: View {
                 }
             }
             if kind == .detective {
+                if left > 0 {
+                    Section {
+                        Picker("Cards left over", selection: $inRooms) {
+                            Text("In the rooms").tag(true)
+                            Text("Dealt").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                    } header: {
+                        Text("Cards left over")
+                    } footer: {
+                        // Both are said, so that nothing moves.
+                        Text("\(left) are left over. In the rooms, only who goes in sees them. Dealt, some players have one card more.")
+                    }
+                }
                 Section {
                     LabeledContent("Cards in hand") {
                         // "2/6", or "2/4–5" if some get one more.
@@ -194,7 +215,7 @@ struct NewGameForm: View {
                 start: start,
                 hand: Data(hand.sorted()),
                 extra: Data(extraSeats),
-                board: kind != .detective)
+                board: kind != .detective || inRooms)
             if store.add(game) { dismiss() }
         }
     }

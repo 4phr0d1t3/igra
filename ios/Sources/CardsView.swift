@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The detective's sheet, ruled as the paper one: a row per card and a column
-/// per each of the other players, plus one for the hidden cards. The user has
+/// per each of the other players, plus one for those left on the table, if
+/// that is how they were dealt, and one for the hidden cards. The user has
 /// none: the names of their cards are crossed out. Rust fills in what follows
 /// from the suggestions, written in `RumorForm`; a square touched is marked by
 /// hand.
@@ -76,8 +77,12 @@ struct CardRows: View {
                 .accessibilityAddTraits(.isHeader)
         } squares: {
             ForEach(others, id: \.self) { seat in
-                SeatHead(name: game.name(seat), short: short[Int(seat) - 1], hand: sheet.hands[Int(seat)].text)
+                SeatHead(name: game.name(seat), short: Text(verbatim: short[Int(seat) - 1]), hand: sheet.hands[Int(seat)].text)
                     .square(tint(seat), 0.35)
+            }
+            if !sheet.table.isEmpty {
+                SeatHead(name: game.name(.table), short: Text(Image(systemName: "table.furniture")), hand: sheet.left.text)
+                    .square(nil)
             }
             Image(systemName: "questionmark")
                 .font(.headline)
@@ -98,24 +103,30 @@ struct CardRows: View {
                     if mine {
                         eye(seat, squares[Int(seat)].seen)
                     } else {
-                        cell(card, seat, squares[Int(seat)])
+                        cell(card, .player(seat: seat), squares[Int(seat)])
                     }
                 }
                 .square(tint(seat), 0.14)
             }
-            Group {
-                if mine {
-                    Color.clear
-                } else {
-                    cell(card, nil, sheet.hidden[Int(card)])
-                }
-            }
-            .square(nil)
+            if !sheet.table.isEmpty { apart(card, mine, .table, sheet.table) }
+            apart(card, mine, .hidden, sheet.hidden)
         }
         // Crosses out a card of the user's, all along.
         .overlay {
             if mine { Rectangle().fill(Color.secondary).frame(height: 1.5).allowsHitTesting(false) }
         }
+    }
+
+    /// What no player has.
+    private func apart(_ card: UInt8, _ mine: Bool, _ holder: Holder, _ squares: [Square]) -> some View {
+        Group {
+            if mine {
+                Color.clear
+            } else {
+                cell(card, holder, squares[Int(card)])
+            }
+        }
+        .square(nil)
     }
 
     /// A row of the sheet, with its line under it.
@@ -169,12 +180,12 @@ struct CardRows: View {
     /// doesn't have a card is known far more often than who does. What is
     /// worked out is not touched.
     @ViewBuilder
-    private func cell(_ card: UInt8, _ seat: UInt8?, _ known: Square) -> some View {
+    private func cell(_ card: UInt8, _ holder: Holder, _ known: Square) -> some View {
         // The hidden card found is what it is all for: never faint.
-        let faint = !known.own && !(seat == nil && known.mark == .yes)
+        let faint = !known.own && !(holder == .hidden && known.mark == .yes)
         let face = MarkSquare(mark: known.mark, numbers: known.numbers, faint: faint)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: seat.map(game.name) ?? String(localized: "Hidden")))
+            .accessibilityLabel(Text(verbatim: game.name(holder)))
             .accessibilityValue(value(known))
         if !writing || (known.mark != .unknown && !known.own) {
             face
@@ -185,7 +196,7 @@ struct CardRows: View {
                 case .no: .yes
                 case .yes: .unknown
                 }
-                store.mark(next, card: card, seat: seat, in: game.index)
+                store.mark(next, card: card, of: holder, in: game.index)
             } label: {
                 face.contentShape(Rectangle())
             }
@@ -328,17 +339,17 @@ private struct CardName: View {
     }
 }
 
-/// Whose a column is, by their initial, and how many of their cards are
+/// Whose a column is, by their initial or a symbol, and how many of their cards are
 /// known. Held, it says the whole name.
 private struct SeatHead: View {
     let name: String
-    let short: String
+    let short: Text
     let hand: String
     @State private var named = false
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(verbatim: short).font(.headline)
+            short.font(.headline)
             Text(verbatim: hand).font(.caption2).monospacedDigit()
         }
         .lineLimit(1)

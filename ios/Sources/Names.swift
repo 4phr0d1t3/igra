@@ -57,6 +57,14 @@ extension GameInfo {
         }
     }
 
+    func name(_ holder: Holder) -> String {
+        switch holder {
+        case .player(let seat): name(seat)
+        case .table: String(localized: "Table")
+        case .hidden: String(localized: "Hidden")
+        }
+    }
+
     /// Every seat, from the user's.
     var seats: [UInt8] { players.indices.map { UInt8($0) } }
 }

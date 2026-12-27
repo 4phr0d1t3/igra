@@ -59,53 +59,56 @@ extension VillageInfo {
     }
 }
 
-/// What this iPhone's player can do in a game of resources: what is bought
-/// is one touch away.
+/// What a player can do in a game of resources: what is bought is one touch
+/// away.
 struct VillageButtons: View {
     @Environment(Store.self) private var store
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
-    @State private var seat: UInt8?
+    /// This iPhone's player's, or of one who has no iPhone.
+    let seat: UInt8
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
-        SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
+        // On the page of another player, a trade is with them.
+        let mine = seat == table.mySeat
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 // The bank's.
-                if !table.isGuest { SheetButton(sheet: .give, title: "Give", icon: "tray.and.arrow.up", main: true) }
-                SheetButton(sheet: .deal(.trade), title: Deal.trade.title, icon: Deal.trade.icon, main: true)
+                if mine && !table.isGuest { SheetButton(sheet: .give, title: "Give", icon: "tray.and.arrow.up", main: true) }
+                SheetButton(
+                    sheet: .deal(.trade, with: mine ? nil : seat), title: Deal.trade.title, icon: Deal.trade.icon, main: true)
+                if !mine { bank }
             }
-            if let villages = table.villages, villages.indices.contains(Int(who)) {
+            if let villages = table.villages, villages.indices.contains(Int(seat)) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                     ForEach(StepKind.paid.indices, id: \.self) { i in
-                        buy(StepKind.paid[i], cost: store.costs[i], who, villages[Int(who)])
+                        buy(StepKind.paid[i], cost: store.costs[i], villages[Int(seat)])
                     }
                 }
             }
-            HStack(spacing: 12) {
-                SheetButton(sheet: .swap, title: "Bank", icon: "building.columns")
-                SheetButton(sheet: .robber, title: "Robber", icon: "hand.raised")
-                    .disabled(table.robber != nil)
+            if mine {
+                HStack(spacing: 12) {
+                    bank
+                    // It asks who moves it.
+                    SheetButton(sheet: .robber, title: "Robber", icon: "hand.raised")
+                        .disabled(table.robber != nil)
+                }
             }
-            SheetButton(sheet: .points, title: "Cards and points", icon: "trophy")
+            SheetButton(sheet: .points(seat), title: "Cards and points", icon: "trophy")
         }
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
+        .looseRow()
     }
 
-    private func buy(_ step: StepKind, cost: [UInt32], _ who: UInt8, _ village: VillageInfo) -> some View {
-        let has = table.has(who)
+    private var bank: some View { SheetButton(sheet: .swap(seat), title: "Bank", icon: "building.columns") }
+
+    private func buy(_ step: StepKind, cost: [UInt32], _ village: VillageInfo) -> some View {
+        let has = table.has(seat)
         let affords = has.count == cost.count && cost.indices.allSatisfy { has[$0] >= cost[$0] }
         return Button {
-            nav.sheet = .pitch(.build(step, cost: cost, by: table.by(who)))
+            nav.sheet = .pitch(.build(step, cost: cost, by: table.by(seat)))
         } label: {
             VStack(spacing: 6) {
-                Label { Text(step.title) } icon: { Image(systemName: step.icon) }
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                ButtonLabel(title: Text(step.title), icon: step.icon).font(.subheadline.weight(.semibold))
                 // As many as it costs.
                 Text(verbatim: cost.indices.map { String(repeating: Resource.icons[$0], count: Int(cost[$0])) }.joined())
                     .accessibilityLabel(Text(verbatim: table.text(Offer.amounts(cost))))
@@ -238,21 +241,22 @@ struct GiveView: View {
 /// Several of one resource for one of another, with the bank or a port.
 struct SwapView: View {
     @Environment(Tabletop.self) private var table
-    @State private var seat: UInt8?
+    /// Whose resources they are.
+    let seat: UInt8
     @State private var rate: UInt32 = 4
     @State private var give: UInt8 = 0
     @State private var get: UInt8 = 1
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
-        let has = table.has(who)
+        let has = table.has(seat)
         let enough = has.indices.contains(Int(give)) && has[Int(give)] >= rate
         Form {
             Section {
-                SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
                 Picker("Rate", selection: $rate) {
                     ForEach([UInt32(4), 3, 2], id: \.self) { Text(verbatim: "\($0) : 1").tag($0) }
                 }
+            } header: {
+                NameHeader(seat: seat)
             } footer: {
                 Text("3 : 1 or 2 : 1 only if you have the port.")
             }
@@ -267,7 +271,7 @@ struct SwapView: View {
             Pitch(
                 offer: Offer(
                     gets: [Offer.Amount(resource: get, amount: 1)], gives: [Offer.Amount(resource: give, amount: rate)]),
-                to: .bank, by: table.by(who)),
+                to: .bank, by: table.by(seat)),
             ready: enough && give != get)
     }
 }
@@ -283,26 +287,27 @@ extension Pitch {
 struct PointsView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
-    @State private var seat: UInt8?
+    /// Whose they are.
+    let seat: UInt8
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
         List {
-            if let villages = table.villages, villages.indices.contains(Int(who)) {
-                let mine = villages[Int(who)]
+            if let villages = table.villages, villages.indices.contains(Int(seat)) {
+                let mine = villages[Int(seat)]
                 Section {
-                    SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
                     LabeledContent("Points") { Text(Int(mine.points), format: .number).monospacedDigit() }
+                } header: {
+                    NameHeader(seat: seat)
                 }
                 Section {
                     ForEach([StepKind.play, .point], id: \.self) { step in
-                        Button { table.act(.step(step), for: who) } label: { label(step, mine) }
+                        Button { table.act(.step(step), for: seat) } label: { label(step, mine) }
                             .disabled(!mine.can.contains(step))
                     }
                     ForEach([StepKind.longestRoad, .largestArmy], id: \.self) { step in
                         Toggle(isOn: Binding(
                             get: { mine.count(step) > 0 },
-                            set: { on in if on != (mine.count(step) > 0) { table.act(.step(step), for: who) } })
+                            set: { on in if on != (mine.count(step) > 0) { table.act(.step(step), for: seat) } })
                         ) {
                             Label { Text(step.title) } icon: { Image(systemName: step.icon) }
                         }

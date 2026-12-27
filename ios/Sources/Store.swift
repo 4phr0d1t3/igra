@@ -178,9 +178,8 @@ final class Store {
         run { try $0.suggest(game: game, input: input, now: now) }
     }
 
-    /// No seat is the hidden cards.
-    func mark(_ mark: CardMark, card: UInt8, seat: UInt8?, in game: UInt32) {
-        run { try $0.mark(game: game, seat: seat, card: card, mark: mark, now: now) }
+    func mark(_ mark: CardMark, card: UInt8, of holder: Holder, in game: UInt32) {
+        run { try $0.mark(game: game, holder: holder, card: card, mark: mark, now: now) }
     }
 
     // MARK: Backup

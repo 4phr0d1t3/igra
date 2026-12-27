@@ -2,7 +2,8 @@
 //! user's hand, the suggestions and what the user marks by hand.
 //!
 //! 21 cards: 6 suspects (0..6), 6 weapons (6..12) and 9 rooms (12..21). One
-//! of each is hidden; the other 18 are dealt as evenly as they go.
+//! of each is hidden; the other 18 are dealt as evenly as they go. With 4
+//! or 5 players some are left over: [`Spare`].
 //!
 //! It is the method of numbers: a suggestion someone answers without the
 //! user seeing the card leaves its number on that player's three cards. Once
@@ -17,9 +18,32 @@ pub const CARDS: usize = 21;
 pub const GROUPS: [std::ops::Range<usize>; 3] = [0..6, 6..12, 12..21];
 /// The hidden cards' place in a mark.
 pub const HIDDEN: u8 = 255;
+/// The place in a mark of the cards left on the table.
+pub const TABLE: u8 = 254;
 /// The hidden cards' column in a sheet.
 const LAST: usize = MAX_PLAYERS;
+/// The column of the cards on the table.
+const ON_TABLE: usize = LAST + 1;
+const COLUMNS: usize = ON_TABLE + 1;
 const DEALT: usize = CARDS - GROUPS.len();
+
+/// Where the cards are that are left once everyone has the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spare {
+    /// Some of the players have them, it is not known who.
+    #[default]
+    Unknown,
+    /// These seats have one more each, one bit for each seat.
+    Seats(u8),
+    /// In the rooms of the board: only who goes in sees them.
+    Table,
+}
+
+/// How many are left over, among `players`.
+#[must_use]
+pub fn left_over(players: usize) -> usize {
+    DEALT % players.max(1)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mark {
@@ -77,10 +101,11 @@ impl Suggestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
     players: usize,
-    /// By column (a seat, or [`LAST`] for the hidden cards), then card.
-    marks: [[Mark; CARDS]; MAX_PLAYERS + 1],
-    /// The fewest and the most cards each seat can have.
-    dealt: [(usize, usize); MAX_PLAYERS],
+    /// By column (a seat, [`LAST`] for the hidden cards or [`ON_TABLE`]),
+    /// then card.
+    marks: [[Mark; CARDS]; COLUMNS],
+    /// The fewest and the most cards each column can have.
+    dealt: [(usize, usize); COLUMNS],
     /// Two things that cannot both be: something was written down wrong.
     pub conflict: bool,
 }
@@ -89,30 +114,39 @@ impl Sheet {
     /// The sheet of a game of `players`, the user in seat 0 with the cards
     /// in `hand` (one bit each).
     ///
-    /// `extra` are the seats with one card more than the rest, one bit each,
-    /// when 18 does not divide evenly; 0 if it is not known.
+    /// `spare` says where the cards left over are, when 18 does not divide
+    /// evenly.
     /// `by_hand` are the user's own marks, as (holder, card, mark), the last
     /// one of each square being the one that counts.
     #[must_use]
     pub fn new(
         players: usize,
         hand: u32,
-        extra: u8,
+        spare: Spare,
         suggestions: &[Suggestion],
         by_hand: &[(u8, u8, Mark)],
     ) -> Self {
         let players = players.clamp(1, MAX_PLAYERS);
         let (fewest, most) = (DEALT / players, DEALT.div_ceil(players));
-        let mut dealt = [(fewest, most); MAX_PLAYERS];
-        if extra != 0 {
-            for (seat, dealt) in dealt.iter_mut().enumerate() {
-                let count = if extra >> seat & 1 == 1 { most } else { fewest };
-                *dealt = (count, count);
+        let mut dealt = [(fewest, most); COLUMNS];
+        dealt[ON_TABLE] = (0, 0);
+        match spare {
+            Spare::Unknown => {}
+            Spare::Seats(extra) => {
+                for (seat, dealt) in dealt.iter_mut().take(players).enumerate() {
+                    let count = if extra >> seat & 1 == 1 { most } else { fewest };
+                    *dealt = (count, count);
+                }
+            }
+            Spare::Table => {
+                let left = left_over(players);
+                dealt = [(fewest, fewest); COLUMNS];
+                dealt[ON_TABLE] = (left, left);
             }
         }
         let mut sheet = Self {
             players,
-            marks: [[Mark::Unknown; CARDS]; MAX_PLAYERS + 1],
+            marks: [[Mark::Unknown; CARDS]; COLUMNS],
             dealt,
             conflict: false,
         };
@@ -120,7 +154,7 @@ impl Sheet {
             let mine = hand >> card & 1 == 1;
             sheet.set(0, card, if mine { Mark::Yes } else { Mark::No });
         }
-        let mut own = [[Mark::Unknown; CARDS]; MAX_PLAYERS + 1];
+        let mut own = [[Mark::Unknown; CARDS]; COLUMNS];
         for &(holder, card, mark) in by_hand {
             own[column(holder)][usize::from(card)] = mark;
         }
@@ -136,19 +170,19 @@ impl Sheet {
         sheet
     }
 
-    /// What is known of `card` for a seat, or for [`HIDDEN`].
+    /// What is known of `card` for a seat, or for [`HIDDEN`] or [`TABLE`].
     #[must_use]
     pub fn mark(&self, holder: u8, card: u8) -> Mark {
         self.marks[column(holder)][usize::from(card)]
     }
 
-    /// How many cards of a seat are known, and the fewest and the most they
-    /// can have.
+    /// How many cards of a seat, or of [`TABLE`], are known, and the fewest
+    /// and the most they can have.
     #[must_use]
-    pub fn hand(&self, seat: u8) -> (usize, usize, usize) {
-        let seat = usize::from(seat);
-        let known = self.marks[seat].iter().filter(|&&m| m == Mark::Yes);
-        (known.count(), self.dealt[seat].0, self.dealt[seat].1)
+    pub fn hand(&self, holder: u8) -> (usize, usize, usize) {
+        let column = column(holder);
+        let known = self.marks[column].iter().filter(|&&m| m == Mark::Yes);
+        (known.count(), self.dealt[column].0, self.dealt[column].1)
     }
 
     /// The hidden suspect, weapon and room, those already known.
@@ -190,7 +224,9 @@ impl Sheet {
     /// One pass over every rule. True if it learned something.
     fn deduce(&mut self, suggestions: &[Suggestion]) -> bool {
         let before = self.marks;
-        let columns: Vec<usize> = (0..self.players).chain([LAST]).collect();
+        let (on_table, _) = self.dealt[ON_TABLE];
+        let table = (on_table > 0).then_some(ON_TABLE);
+        let columns: Vec<usize> = (0..self.players).chain([LAST]).chain(table).collect();
 
         // A card is in one place only, and it is somewhere.
         for card in 0..CARDS {
@@ -206,6 +242,7 @@ impl Sheet {
             self.settle((0..CARDS).map(|card| (seat, card)), fewest, most);
             self.fit_numbers(seat, suggestions);
         }
+        self.settle((0..CARDS).map(|c| (ON_TABLE, c)), on_table, on_table);
         // Whoever showed a card has one of the three.
         for s in suggestions {
             if let Some(shower) = s.shower {
@@ -308,7 +345,10 @@ fn cover(numbers: &[u32], had: u32, left: usize) -> bool {
 }
 
 fn column(holder: u8) -> usize {
-    usize::from(holder).min(LAST)
+    match holder {
+        TABLE => ON_TABLE,
+        _ => usize::from(holder).min(LAST),
+    }
 }
 
 #[cfg(test)]
@@ -331,7 +371,7 @@ mod tests {
 
     #[test]
     fn the_hand_is_nobody_elses() {
-        let sheet = Sheet::new(3, HAND, 0, &[], &[]);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &[], &[]);
         assert_eq!(sheet.mark(0, 0), Mark::Yes);
         assert_eq!(sheet.mark(0, 2), Mark::No);
         assert_eq!(sheet.mark(1, 0), Mark::No);
@@ -354,7 +394,7 @@ mod tests {
     fn a_number_becomes_a_card_when_the_other_two_are_out() {
         // 1 asks, 2 shows one of 2, 8 and 14 without the user seeing it.
         let first = ask(1, [2, 8, 14], Some(2), None);
-        let sheet = Sheet::new(3, HAND, 0, &[first], &[]);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &[first], &[]);
         assert!(sheet.is_open(&first));
         assert_eq!(sheet.mark(2, 2), Mark::Unknown);
 
@@ -364,7 +404,7 @@ mod tests {
             ask(1, [2, 6, 12], Some(0), Some(6)),
             ask(1, [0, 8, 13], Some(0), Some(0)),
         ];
-        let sheet = Sheet::new(3, HAND, 0, &more, &[]);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &more, &[]);
         assert_eq!(sheet.mark(2, 2), Mark::No);
         assert_eq!(sheet.mark(2, 14), Mark::Yes);
         assert_eq!(sheet.mark(1, 14), Mark::No);
@@ -376,7 +416,13 @@ mod tests {
     #[test]
     fn what_nobody_shows_is_hidden() {
         // The user asks for one card that is not theirs.
-        let sheet = Sheet::new(3, HAND, 0, &[ask(0, [3, 6, 12], None, None)], &[]);
+        let sheet = Sheet::new(
+            3,
+            HAND,
+            Spare::Unknown,
+            &[ask(0, [3, 6, 12], None, None)],
+            &[],
+        );
         assert_eq!(sheet.solution(), [Some(3), None, None]);
         assert_eq!(sheet.mark(HIDDEN, 4), Mark::No);
     }
@@ -385,10 +431,10 @@ mod tests {
     fn the_last_one_left_is_the_hidden_one() {
         // The user has 0 and 1: of the other suspects, only 5 is left.
         let two = [(1, 2, Mark::Yes), (1, 3, Mark::Yes)];
-        let sheet = Sheet::new(3, HAND, 0, &[], &two);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &[], &two);
         assert_eq!(sheet.solution(), [None; 3]);
         let three = [two[0], two[1], (2, 4, Mark::Yes)];
-        let sheet = Sheet::new(3, HAND, 0, &[], &three);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &[], &three);
         assert_eq!(sheet.solution(), [Some(5), None, None]);
         assert_eq!(sheet.mark(1, 5), Mark::No);
         assert!(!sheet.conflict);
@@ -397,7 +443,7 @@ mod tests {
     #[test]
     fn a_full_hand_has_nothing_else() {
         let by_hand: Vec<_> = [2, 3, 8, 9, 14, 15].map(|c| (1, c, Mark::Yes)).into();
-        let sheet = Sheet::new(3, HAND, 0, &[], &by_hand);
+        let sheet = Sheet::new(3, HAND, Spare::Unknown, &[], &by_hand);
         assert_eq!(sheet.mark(1, 20), Mark::No);
         assert_eq!(sheet.mark(2, 20), Mark::Unknown);
         assert!(!sheet.conflict);
@@ -415,18 +461,18 @@ mod tests {
         let said = [ask(0, [1, 7, 13]), ask(5, [2, 8, 14])];
         let hand = 1 | 1 << 6 | 1 << 12;
         // Three cards and two numbers: room for one more.
-        let sheet = Sheet::new(6, hand, 0, &said, &[]);
+        let sheet = Sheet::new(6, hand, Spare::Unknown, &said, &[]);
         assert_eq!(sheet.mark(1, 20), Mark::Unknown);
         // One of the three known, two numbers for the other two.
         let seen = [(1, 19, Mark::Yes)];
-        let sheet = Sheet::new(6, hand, 0, &said, &seen);
+        let sheet = Sheet::new(6, hand, Spare::Unknown, &said, &seen);
         assert_eq!(sheet.mark(1, 20), Mark::No);
         assert_eq!(sheet.mark(1, 3), Mark::No);
         assert_eq!(sheet.mark(1, 13), Mark::Unknown);
         assert!(!sheet.conflict);
         // Two of the three known: the card left is in both, and there is none.
         let wrong = [(1, 19, Mark::Yes), (1, 20, Mark::Yes)];
-        assert!(Sheet::new(6, hand, 0, &said, &wrong).conflict);
+        assert!(Sheet::new(6, hand, Spare::Unknown, &said, &wrong).conflict);
     }
 
     #[test]
@@ -434,24 +480,50 @@ mod tests {
         // Four players: 5, 5, 4 and 4. The user has 0, 1, 6, 7 and 12.
         let hand = 1 | 1 << 1 | 1 << 6 | 1 << 7 | 1 << 12;
         let four: Vec<_> = [2, 3, 8, 9].map(|c| (2, c, Mark::Yes)).into();
-        let sheet = Sheet::new(4, hand, 0, &[], &four);
+        let sheet = Sheet::new(4, hand, Spare::Unknown, &[], &four);
         assert_eq!(sheet.mark(2, 20), Mark::Unknown);
-        let sheet = Sheet::new(4, hand, 0b0011, &[], &four);
+        let sheet = Sheet::new(4, hand, Spare::Seats(0b0011), &[], &four);
         assert_eq!(sheet.mark(2, 20), Mark::No);
         assert_eq!((sheet.hand(2), sheet.hand(1)), ((4, 4, 4), (0, 5, 5)));
-        assert_eq!(Sheet::new(4, hand, 0, &[], &[]).hand(1), (0, 4, 5));
+        assert_eq!(
+            Sheet::new(4, hand, Spare::Unknown, &[], &[]).hand(1),
+            (0, 4, 5)
+        );
     }
 
     #[test]
     fn the_last_mark_counts_and_opposites_are_told() {
         let erased = [(1, 2, Mark::Yes), (1, 2, Mark::Unknown)];
         assert_eq!(
-            Sheet::new(3, HAND, 0, &[], &erased).mark(1, 2),
+            Sheet::new(3, HAND, Spare::Unknown, &[], &erased).mark(1, 2),
             Mark::Unknown
         );
 
         let wrong = [(1, 0, Mark::Yes)];
-        assert!(Sheet::new(3, HAND, 0, &[], &wrong).conflict);
+        assert!(Sheet::new(3, HAND, Spare::Unknown, &[], &wrong).conflict);
+    }
+
+    #[test]
+    fn the_cards_left_over_can_be_on_the_table() {
+        // Four each, and two on the table.
+        let hand = 1 | 1 << 1 | 1 << 6 | 1 << 7;
+        let sheet = |by_hand: &[_]| Sheet::new(4, hand, Spare::Table, &[], by_hand);
+        assert_eq!(sheet(&[]).hand(TABLE), (0, 2, 2));
+        assert_eq!(sheet(&[]).hand(1), (0, 4, 4));
+
+        // Nobody has it: it is hidden, or on the table.
+        let nobody = [1, 2, 3].map(|seat| (seat, 14, Mark::No));
+        assert_eq!(sheet(&nobody).mark(HIDDEN, 14), Mark::Unknown);
+        let old = Sheet::new(4, hand, Spare::Unknown, &[], &nobody);
+        assert_eq!(old.mark(HIDDEN, 14), Mark::Yes);
+
+        // The two of the table seen, no other is there.
+        let seen = [(TABLE, 14, Mark::Yes), (TABLE, 15, Mark::Yes)];
+        let sheet = sheet(&seen);
+        assert_eq!(sheet.mark(HIDDEN, 14), Mark::No);
+        assert_eq!(sheet.mark(1, 14), Mark::No);
+        assert_eq!(sheet.mark(TABLE, 16), Mark::No);
+        assert!(!sheet.conflict);
     }
 
     /// Whole games dealt at random: the sheet never says something false.
@@ -467,11 +539,17 @@ mod tests {
         let mut solved = 0;
         for round in 0..300 {
             let players = 3 + round % 4;
+            let on_table = round % 12 >= 8 && left_over(players) > 0;
             // Where each card is.
             let mut at = [LAST; CARDS];
             let hidden = GROUPS.map(|g| g.start + random(g.len()));
             let mut deck: Vec<usize> = (0..CARDS).filter(|c| !hidden.contains(c)).collect();
             let mut seat = 0;
+            if on_table {
+                for _ in 0..left_over(players) {
+                    at[deck.swap_remove(random(deck.len()))] = ON_TABLE;
+                }
+            }
             while !deck.is_empty() {
                 at[deck.swap_remove(random(deck.len()))] = seat;
                 seat = (seat + 1) % players;
@@ -500,12 +578,17 @@ mod tests {
                 });
             }
 
-            let extra = (0..DEALT % players).fold(0, |e, seat| e | 1 << seat);
-            // Knowing who has one more, or not.
-            let extra = if round % 8 < 4 { extra } else { 0 };
-            let sheet = Sheet::new(players, hand, extra, &said, &[]);
+            // On the table, or knowing who has one more, or not.
+            let spare = if on_table {
+                Spare::Table
+            } else if round % 12 < 4 {
+                Spare::Seats((0..left_over(players)).fold(0, |e, seat| e | 1 << seat))
+            } else {
+                Spare::Unknown
+            };
+            let sheet = Sheet::new(players, hand, spare, &said, &[]);
             assert!(!sheet.conflict);
-            for holder in (0..players).chain([LAST]) {
+            for holder in (0..players).chain([LAST, ON_TABLE]) {
                 for (card, &place) in at.iter().enumerate() {
                     match sheet.marks[holder][card] {
                         Mark::Yes => assert_eq!(place, holder),

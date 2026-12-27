@@ -174,11 +174,11 @@ struct PlayRow: View {
                 }
                 .foregroundStyle(.secondary)
             }
-        case .mark(let seat, let card, let mark):
+        case .mark(let holder, let card, let mark):
             HStack {
                 Text(verbatim: Card.name(card))
                 Spacer()
-                if let seat { Text(verbatim: game.name(seat)) } else { Text("Hidden") }
+                Text(verbatim: game.name(holder))
                 MarkSquare(mark: mark, numbers: [], size: 28)
                     .frame(width: 28)
                     .background(Color(uiColor: .tertiarySystemFill))

@@ -372,6 +372,16 @@ extension Fee {
         case .repairs: "hammer"
         }
     }
+
+    var color: Color {
+        switch self {
+        case .go: .green
+        case .incomeTax: .gray
+        case .luxuryTax: .purple
+        case .jail: .orange
+        case .repairs: .brown
+        }
+    }
 }
 
 extension Reason {
@@ -388,46 +398,58 @@ extension Reason {
     }
 }
 
-/// What the bank pays or charges for where a player lands: one touch, and the
-/// iPhone close to the bank's, which has nothing to accept.
-struct FeeButtons: View {
+/// What a player does with the bank, one row each: a touch, and it only
+/// waits for the iPhone to come close.
+struct BankRows: View {
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
-    @State private var seat: UInt8?
+    /// This iPhone's player's, or of one who has no iPhone.
+    let seat: UInt8
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
         Section("Bank") {
-            SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 }))
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                ForEach(Fee.fixed, id: \.self) { fee in
-                    button(fee, (fee == .go ? "+" : "−") + fee.amount.formatted(), .pitch(fee.pitch(fee.amount, by: table.by(who))))
-                        .disabled(fee != .go && table.money(who) < fee.amount)
-                }
-                button(.repairs, Repairs.all.map(\.text).joined(separator: " · "), .repairs(who))
+            ForEach(Fee.fixed, id: \.self) { fee in
+                let gets = fee == .go
+                row(
+                    Text(fee.title), fee.icon, fee.color, (gets ? "+" : "−") + fee.amount.formatted(), gets: gets,
+                    enabled: gets || table.money(seat) >= fee.amount, .pitch(fee.pitch(fee.amount, by: table.by(seat))))
             }
-            .disabled(table.out.contains(who))
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
+            row(Text(Fee.repairs.title), Fee.repairs.icon, Fee.repairs.color, nil, .repairs(seat))
+            row(Text(Deal.amount.title), Deal.amount.icon, .blue, nil, .deal(.amount, by: seat))
         }
     }
 
-    private func button(_ fee: Fee, _ amount: String, _ sheet: Sheet) -> some View {
+    /// Without an amount, it is asked next.
+    private func row(
+        _ title: Text, _ icon: String, _ color: Color, _ amount: String?, gets: Bool = false, enabled: Bool = true,
+        _ sheet: Sheet
+    ) -> some View {
         Button {
             nav.sheet = sheet
         } label: {
-            VStack(spacing: 6) {
-                Label { Text(fee.title) } icon: { Image(systemName: fee.icon) }
-                    .font(.subheadline.weight(.semibold))
-                Text(verbatim: amount).monospacedDigit()
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(color)
+                    .frame(width: 28, height: 28)
+                    .overlay { Image(systemName: icon).font(.footnote).foregroundStyle(.white) }
+                    .accessibilityHidden(true)
+                title.foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if let amount {
+                    Text(verbatim: amount)
+                        .monospacedDigit()
+                        .fontWeight(.semibold)
+                        .foregroundStyle(gets ? Color.green : Color.primary)
+                } else {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .opacity(enabled ? 1 : 0.4)
         }
-        .buttonStyle(.bordered)
+        .disabled(!enabled)
     }
 }
 
@@ -507,28 +529,26 @@ struct AllPlaces: View {
     }
 }
 
-/// What the bank has for sale: touching one buys it. For who has no iPhone,
-/// on the one that keeps the game.
+/// What the bank has for sale: touching one buys it.
 struct BuyView: View {
     @Environment(Store.self) private var store
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
-    @State private var seat: UInt8?
+    /// Who buys.
+    let seat: UInt8
     @State private var picked: UInt8?
     @State private var pitch: Pitch?
 
     var body: some View {
-        let who = seat ?? table.running.first ?? table.mySeat
         List {
-            if table.running.count > 1 {
-                Section { SeatPicker(title: "For", seat: Binding(get: { who }, set: { seat = $0 })) }
-            }
             if let estate = table.estate {
                 Section {
                     ForEach(estate.places(of: nil), id: \.self) { place in
-                        row(place, who).disabled(
-                            table.money(who) < store.places[Int(place)].price || table.auction?.place == place)
+                        row(place).disabled(
+                            table.money(seat) < store.places[Int(place)].price || table.auction?.place == place)
                     }
+                } header: {
+                    NameHeader(seat: seat)
                 }
             }
         }
@@ -540,18 +560,18 @@ struct BuyView: View {
             isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), titleVisibility: .visible,
             presenting: picked
         ) { place in
-            Button("Buy") { pitch = offer(place, who) }
+            Button("Buy") { pitch = offer(place) }
         } message: { place in
-            Text(verbatim: "\(table.name(who)): \(store.places[Int(place)].price.formatted())")
+            Text(verbatim: "\(table.name(seat)): \(store.places[Int(place)].price.formatted())")
         }
         .navigationDestination(isPresented: Binding(get: { pitch != nil }, set: { if !$0 { pitch = nil } })) {
             if let pitch { WhoPage(pitch: pitch) }
         }
     }
 
-    private func row(_ place: UInt8, _ who: UInt8) -> some View {
+    private func row(_ place: UInt8) -> some View {
         Button {
-            if table.isGuest { pitch = offer(place, who) } else { picked = place }
+            if table.isGuest { pitch = offer(place) } else { picked = place }
         } label: {
             HStack(spacing: 12) {
                 Swatch(place: place)
@@ -562,12 +582,12 @@ struct BuyView: View {
         }
     }
 
-    private func offer(_ place: UInt8, _ who: UInt8) -> Pitch {
+    private func offer(_ place: UInt8) -> Pitch {
         Pitch(
             offer: Offer(
                 gets: [Offer.Amount(resource: Thing.place(place), amount: 1)],
                 gives: Offer.money(store.places[Int(place)].price)),
-            to: .bank, by: who == table.mySeat ? .me : .seat(who))
+            to: .bank, by: table.by(seat))
     }
 }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use igra_ffi::{
-    CardMark, GameKind, NewGame, Party, PlayDetail, Reason, Shelf, ShelfError, StepKind,
+    CardMark, GameKind, Holder, NewGame, Party, PlayDetail, Reason, Shelf, ShelfError, StepKind,
     SuggestionInput, Transfer, WorkKind,
 };
 
@@ -369,7 +369,9 @@ fn a_detectives_game() {
     assert_eq!(sheet.squares[3][2].numbers.len(), 0);
 
     ask(1, 2, 6, 12, Some(0), Some(6)).unwrap();
-    shelf.mark(game, Some(2), 8, CardMark::No, NOW).unwrap();
+    shelf
+        .mark(game, Holder::Player { seat: 2 }, 8, CardMark::No, NOW)
+        .unwrap();
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[14][2].mark, CardMark::Yes);
     // The number stays where it was the card, and leaves the others.
@@ -394,7 +396,10 @@ fn a_detectives_game() {
     ));
     assert!(matches!(
         plays[2].detail,
-        PlayDetail::Mark { seat: Some(2), .. }
+        PlayDetail::Mark {
+            holder: Holder::Player { seat: 2 },
+            ..
+        }
     ));
 
     // Numbers go by player: Ana's first one is a 1 too.
@@ -404,7 +409,9 @@ fn a_detectives_game() {
     assert_eq!(sheet.squares[3][1].numbers, [1]);
     assert_eq!(sheet.squares[4][2].numbers, [2]);
     // Ruled out, the number is still on the other two.
-    shelf.mark(game, Some(2), 4, CardMark::No, NOW).unwrap();
+    shelf
+        .mark(game, Holder::Player { seat: 2 }, 4, CardMark::No, NOW)
+        .unwrap();
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[4][2].mark, CardMark::No);
     for card in [4, 10, 16] {
@@ -415,7 +422,9 @@ fn a_detectives_game() {
     // Touching a square again and again is one play, or none.
     let count = || shelf.plays(game).unwrap().len();
     let mark = |mark| {
-        shelf.mark(game, Some(1), 20, mark, NOW).unwrap();
+        shelf
+            .mark(game, Holder::Player { seat: 1 }, 20, mark, NOW)
+            .unwrap();
         let square = shelf.sheet(game, None).unwrap().squares[20].remove(1);
         (square.mark, square.own, count())
     };
@@ -426,8 +435,13 @@ fn a_detectives_game() {
     let known = shelf.sheet(game, None).unwrap().squares[14].remove(2);
     assert_eq!((known.mark, known.own), (CardMark::Yes, false));
 
-    // Four players: two of them have one card more.
-    shelf.finish_game(game, None, NOW).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn some_were_dealt_one_card_more() {
+    let (dir, shelf) = open("extra");
+    // Two of the four.
     let four = |extra: &[u8]| {
         let game = NewGame {
             extra: extra.to_vec(),
@@ -443,10 +457,73 @@ fn a_detectives_game() {
     assert_eq!(four(&[1, 4]), Err(ShelfError::NotFound));
     let game = four(&[1, 3]).unwrap();
     for card in [2, 3, 8, 9] {
-        shelf.mark(game, Some(2), card, CardMark::Yes, NOW).unwrap();
+        shelf
+            .mark(game, Holder::Player { seat: 2 }, card, CardMark::Yes, NOW)
+            .unwrap();
     }
     let sheet = shelf.sheet(game, None).unwrap();
     assert_eq!(sheet.squares[20][2].mark, CardMark::No);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_cards_left_over_are_in_the_rooms() {
+    let (dir, shelf) = open("rooms");
+    let with = |players: &[&str], hand: &[u8]| NewGame {
+        board: true,
+        ..new(GameKind::Detective, players, hand)
+    };
+    let four = ["Me", "Ana", "Luis", "Eva"];
+    // Nobody has one more.
+    assert_eq!(
+        shelf.add_game(with(&four, &[0, 1, 6, 7, 12]), NOW),
+        Err(ShelfError::InvalidHand)
+    );
+    let game = shelf.add_game(with(&four, &[0, 1, 6, 7]), NOW).unwrap();
+    for seat in 1..4 {
+        let holder = Holder::Player { seat };
+        shelf.mark(game, holder, 14, CardMark::No, NOW).unwrap();
+    }
+    let sheet = shelf.sheet(game, None).unwrap();
+    assert_eq!(
+        (sheet.left.known, sheet.left.fewest, sheet.left.most),
+        (0, 2, 2)
+    );
+    assert_eq!(sheet.hidden[14].mark, CardMark::Unknown);
+
+    // The user goes in, and sees it.
+    shelf
+        .mark(game, Holder::Table, 14, CardMark::Yes, NOW)
+        .unwrap();
+    let shelf = {
+        drop(shelf);
+        again(&dir)
+    };
+    let sheet = shelf.sheet(game, None).unwrap();
+    assert!(sheet.table[14].own && sheet.table[14].mark == CardMark::Yes);
+    assert_eq!(sheet.hidden[14].mark, CardMark::No);
+    assert_eq!(sheet.left.known, 1);
+    let last = shelf.plays(game).unwrap().pop().unwrap();
+    assert!(matches!(
+        last.detail,
+        PlayDetail::Mark {
+            holder: Holder::Table,
+            card: 14,
+            ..
+        }
+    ));
+
+    // None is left over among three.
+    shelf.finish_game(game, None, NOW).unwrap();
+    let game = shelf
+        .add_game(with(&four[..3], &[0, 1, 6, 7, 12, 13]), NOW)
+        .unwrap();
+    assert!(!shelf.games().iter().any(|g| g.index == game && g.board));
+    assert_eq!(shelf.sheet(game, None).unwrap().table.len(), 0);
+    assert_eq!(
+        shelf.mark(game, Holder::Table, 14, CardMark::Yes, NOW),
+        Err(ShelfError::NotFound)
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

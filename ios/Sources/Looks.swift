@@ -38,7 +38,8 @@ extension GameKind {
     }
 }
 
-/// A player's piece, or their color, in a circle; nothing if they have none.
+/// A player's piece, white in dark mode and black in light mode, or their
+/// color in a circle; nothing if they have none.
 struct LookBadge: View {
     let kind: GameKind
     let look: UInt8
@@ -46,23 +47,22 @@ struct LookBadge: View {
 
     var body: some View {
         if (1...max(kind.looks, 1)).contains(Int(look)) && kind.looks > 0 {
-            Circle()
-                .fill(kind == .money ? kind.color : Shade.all[Int(look) - 1])
-                .overlay {
-                    if kind == .money {
-                        Image(Piece.all[Int(look) - 1].image)
-                            .resizable()
-                            .scaledToFit()
-                            .foregroundStyle(.white)
-                            .padding(size * 0.16)
-                    } else {
+            Group {
+                if kind == .money {
+                    Image(Piece.all[Int(look) - 1].image)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(Color.primary)
+                } else {
+                    Circle()
+                        .fill(Shade.all[Int(look) - 1])
                         // White, on white.
-                        Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 1)
-                    }
+                        .overlay { Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 1) }
                 }
-                .frame(width: size, height: size)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: kind.lookName(look)))
+            }
+            .frame(width: size, height: size)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: kind.lookName(look)))
         }
     }
 }
@@ -87,8 +87,8 @@ struct LookPicker: View {
                         look = UInt8(n)
                         open = false
                     } label: {
-                        LookBadge(kind: kind, look: UInt8(n), size: 46)
-                            .padding(5)
+                        LookBadge(kind: kind, look: UInt8(n), size: kind == .money ? 36 : 46)
+                            .frame(width: 56, height: 56)
                             .overlay { if picked { Circle().strokeBorder(.tint, lineWidth: 3) } }
                             .contentShape(Circle())
                     }

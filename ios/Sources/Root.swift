@@ -43,21 +43,24 @@ enum Sheet: Identifiable, Hashable {
     case note(UInt32)
     /// What someone asks for in a detective's game.
     case rumor(UInt32)
-    /// Money or resources with another player, or with the bank.
-    case deal(Deal, with: UInt8? = nil)
+    /// Money or resources with another player, or with the bank. From the
+    /// bank's list, `by` is whose it is.
+    case deal(Deal, with: UInt8? = nil, by: UInt8? = nil)
     /// A place of the board, and its cards to get out of jail.
     case place(UInt8)
     case jail
     /// Charges or pays the rent of a place.
     case rent(UInt8)
-    /// What the bank has for sale.
-    case buy
+    /// What the bank has for sale, for a player.
+    case buy(UInt8)
     /// What a card charges a player for their buildings.
     case repairs(UInt8)
     /// Something ready to propose, as an auction's end.
     case pitch(Pitch)
     /// What is done with resources.
-    case give, points, swap, robber
+    case give, robber
+    case points(UInt8)
+    case swap(UInt8)
     case discard(UInt8)
     case bankrupt
     /// Comes in the game of another iPhone.
@@ -567,16 +570,16 @@ struct SheetView: View {
             case .transfer(let game, let from): TransferForm(index: game, from: from)
             case .note(let game): NoteForm(index: game)
             case .rumor(let game): RumorForm(index: game)
-            case .deal(let deal, let with): DealForm(deal: deal, with: with)
+            case .deal(let deal, let with, let by): DealForm(deal: deal, with: with, by: by)
             case .place(let place): PlaceView(place: place)
             case .jail: JailView()
             case .rent(let place): RentView(place: place).closeButton { nav.sheet = nil }
-            case .buy: BuyView()
+            case .buy(let seat): BuyView(seat: seat)
             case .repairs(let seat): RepairsView(seat: seat)
             case .pitch(let pitch): WhoPage(pitch: pitch).closeButton { nav.sheet = nil }
             case .give: GiveView()
-            case .points: PointsView()
-            case .swap: SwapView()
+            case .points(let seat): PointsView(seat: seat)
+            case .swap(let seat): SwapView(seat: seat)
             case .robber: RobberView()
             case .discard(let seat): DiscardView(seat: seat)
             case .bankrupt: BankruptView()

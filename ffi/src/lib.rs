@@ -18,9 +18,9 @@ mod villages;
 
 pub use error::ShelfError;
 pub use model::{
-    Board, CardMark, CardSheet, DeedInfo, EstateInfo, GameInfo, GameKind, HandInfo, NewGame, Party,
-    PlaceInfo, PlayDetail, PlayInfo, Reason, Square, StepKind, SuggestionInput, Transfer,
-    VillageInfo, WorkKind,
+    Board, CardMark, CardSheet, DeedInfo, EstateInfo, GameInfo, GameKind, HandInfo, Holder,
+    NewGame, Party, PlaceInfo, PlayDetail, PlayInfo, Reason, Square, StepKind, SuggestionInput,
+    Transfer, VillageInfo, WorkKind,
 };
 pub use shelf::Shelf;
 

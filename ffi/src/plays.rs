@@ -3,7 +3,6 @@
 //! The user counts as one play what is done together (the two sides of a
 //! trade), and that is how Swift counts them.
 
-use igra_core::cards::HIDDEN;
 use igra_core::play::{Action, BANK};
 use igra_core::{Play, Suggestion};
 
@@ -83,7 +82,7 @@ impl Shelf {
                     input: input(s),
                 },
                 Action::Mark { holder, card, mark } => PlayDetail::Mark {
-                    seat: (holder != HIDDEN).then_some(holder),
+                    holder: holder.into(),
                     card,
                     mark: mark.into(),
                 },

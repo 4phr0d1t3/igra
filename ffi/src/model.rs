@@ -1,5 +1,6 @@
 //! The values Swift gives and gets.
 
+use igra_core::cards::{HIDDEN, TABLE};
 use igra_core::estate::{PLACES, Work};
 use igra_core::play::{BANK, Why};
 use igra_core::village::Step;
@@ -52,7 +53,8 @@ pub struct GameInfo {
     /// Seconds it lasted; 0 until it is finished.
     pub length: u32,
     pub note: String,
-    /// With the places of the classic board, or with what each one builds.
+    /// With the places of the classic board, with what each one builds, or
+    /// with the cards left over in the rooms.
     pub board: bool,
     /// Who won, once finished.
     pub winner: Option<u8>,
@@ -75,7 +77,8 @@ pub struct NewGame {
     /// does not divide evenly; empty if it is not known.
     pub extra: Vec<u8>,
     /// With the places of the classic board, for a game of money, or with
-    /// what each one builds, for one of resources.
+    /// what each one builds, for one of resources. In a detective's game,
+    /// the cards left over are in the rooms, and nobody has one more.
     pub board: bool,
 }
 
@@ -198,6 +201,37 @@ pub enum CardMark {
     No,
 }
 
+/// Whose a column of the sheet is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum Holder {
+    Player {
+        seat: u8,
+    },
+    /// The cards left over, in the rooms of the board.
+    Table,
+    Hidden,
+}
+
+impl From<u8> for Holder {
+    fn from(raw: u8) -> Self {
+        match raw {
+            TABLE => Self::Table,
+            HIDDEN => Self::Hidden,
+            seat => Self::Player { seat },
+        }
+    }
+}
+
+impl From<Holder> for u8 {
+    fn from(h: Holder) -> Self {
+        match h {
+            Holder::Player { seat } => seat,
+            Holder::Table => TABLE,
+            Holder::Hidden => HIDDEN,
+        }
+    }
+}
+
 impl From<Mark> for CardMark {
     fn from(m: Mark) -> Self {
         match m {
@@ -233,8 +267,12 @@ pub struct CardSheet {
     pub squares: Vec<Vec<Square>>,
     /// Whether each card is one of the hidden ones.
     pub hidden: Vec<Square>,
+    /// Whether each card is one of those left on the table; empty if none is.
+    pub table: Vec<Square>,
     /// By seat.
     pub hands: Vec<HandInfo>,
+    /// Those on the table.
+    pub left: HandInfo,
     /// The hidden suspect, weapon and room, those already known.
     pub solution: Vec<Option<u8>>,
     /// Something written down cannot be.
@@ -253,9 +291,9 @@ pub enum PlayDetail {
         number: Option<u32>,
         input: SuggestionInput,
     },
-    /// A mark by hand; no seat for the hidden cards.
+    /// A mark by hand.
     Mark {
-        seat: Option<u8>,
+        holder: Holder,
         card: u8,
         mark: CardMark,
     },

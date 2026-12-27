@@ -135,22 +135,27 @@ struct TableView: View {
                 // Without a board nor buildings, touching who pays is enough.
                 let bare = estate == nil && villages == nil
                 Section { PlayerCards(table, only: [table.mySeat], large: true, touch: bare ? { nav.sheet = .transfer(game.index, $0) } : nil) }
-                if let estate { MyPlaces(estate: estate) }
-                Section {
-                    if villages != nil {
-                        VillageButtons()
-                    } else {
-                        DealButtons(resources: game.kind == .resources, board: estate != nil)
+                // Bankrupt, it goes on being the bank: the others are touched.
+                if table.playing.contains(table.mySeat) {
+                    if let estate { MyPlaces(estate: estate) }
+                    Section {
+                        if villages != nil {
+                            VillageButtons(seat: table.mySeat)
+                        } else {
+                            DealButtons(resources: game.kind == .resources, board: estate != nil, seat: table.mySeat)
+                        }
                     }
+                    if estate != nil { BankRows(seat: table.mySeat) }
                 }
-                if estate != nil { FeeButtons() }
                 Section {
                     PlayerCards(table, only: table.others) {
                         if bare { nav.sheet = .transfer(game.index, $0) } else { nav.open(.player($0)) }
                     }
+                } header: {
+                    Text("Players")
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
-                        if bare { Text("Touch who pays.") } else { Text(PlayerPage.hint) }
+                        if bare { Text("Touch who pays.") } else { Text(table.others.contains(where: table.running.contains) ? PlayerPage.bankHint : PlayerPage.hint) }
                         if table.here.count == 1 {
                             Text("To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one.")
                         }
@@ -191,11 +196,11 @@ struct GuestView: View {
                 if let robber = game.robber { RobberRows(robber: robber) }
                 Section { PlayerCards(table, only: [table.mySeat], large: true) }
                 if game.villages != nil {
-                    Section { VillageButtons() }
+                    Section { VillageButtons(seat: table.mySeat) }
                 } else if !game.out.contains(table.mySeat) {
                     if let estate = game.estate { MyPlaces(estate: estate) }
-                    Section { DealButtons(resources: game.resources, board: game.estate != nil) }
-                    if game.estate != nil { FeeButtons() }
+                    Section { DealButtons(resources: game.resources, board: game.estate != nil, seat: table.mySeat) }
+                    if game.estate != nil { BankRows(seat: table.mySeat) }
                 }
             } else {
                 Section {
@@ -212,6 +217,8 @@ struct GuestView: View {
                 PlayerCards(
                     table, only: table.connected && !game.over ? table.others : nil,
                     touch: opens ? { nav.open(.player($0)) } : nil)
+            } header: {
+                Text("Players")
             } footer: {
                 if table.connected && !game.over && (game.estate != nil || game.villages != nil) { Text(PlayerPage.hint) }
             }
@@ -230,19 +237,30 @@ struct GuestView: View {
 }
 
 /// What another player has, from their card: their places, or what they have
-/// built, and a trade with them.
+/// built, and a trade with them. Of who has no iPhone, on the one that keeps
+/// the game, also what they do with the bank.
 struct PlayerPage: View {
     @Environment(Tabletop.self) private var table
     let seat: UInt8
 
     static let hint: LocalizedStringKey = "Touch a player to see what they have, and to trade."
+    /// On the iPhone that keeps the game, with players without one.
+    static let bankHint: LocalizedStringKey =
+        "Touch a player to see what they have, and to trade. From there you also buy and pay for who has no iPhone."
 
     var body: some View {
         List {
             // The game may be gone while this is open.
             if table.players.indices.contains(Int(seat)) {
                 Section { PlayerCards(table, only: [seat], large: true) }
-                if seat != table.mySeat && [seat, table.mySeat].allSatisfy(table.playing.contains) {
+                if seat != table.mySeat && table.running.contains(seat) {
+                    if table.villages != nil {
+                        Section { VillageButtons(seat: seat) }
+                    } else if table.estate != nil {
+                        Section { DealButtons(resources: false, board: true, seat: seat) }
+                        BankRows(seat: seat)
+                    }
+                } else if seat != table.mySeat && [seat, table.mySeat].allSatisfy(table.playing.contains) {
                     Section {
                         SheetButton(sheet: .deal(.trade, with: seat), title: Deal.trade.title, icon: Deal.trade.icon, main: true)
                             .listRowBackground(Color.clear)
