@@ -28,8 +28,11 @@ extension ToggleStyle where Self == CheckStyle {
 
 extension View {
     /// Cancel and a green button that saves, for a form in a sheet.
-    func formButtons(save: LocalizedStringKey, ready: Bool, action: @escaping () -> Void) -> some View {
-        modifier(FormButtons(save: save, ready: ready, action: action))
+    /// `changed`: something would be lost by closing.
+    func formButtons(
+        save: LocalizedStringKey, ready: Bool, changed: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        modifier(FormButtons(save: save, ready: ready, changed: changed, action: action))
     }
 }
 
@@ -37,20 +40,30 @@ private struct FormButtons: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     let save: LocalizedStringKey
     let ready: Bool
+    /// Swiping the sheet down does not close it, and Cancel asks first.
+    let changed: Bool
     let action: () -> Void
+    @State private var asking = false
 
     func body(content: Content) -> some View {
         content
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        if changed { asking = true } else { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(save, action: action)
-                        .tint(.green)
+                        .tint(Look.green)
                         .disabled(!ready)
                 }
+            }
+            .interactiveDismissDisabled(changed)
+            .alert("Discard changes?", isPresented: $asking) {
+                Button("Keep editing", role: .cancel) {}
+                Button("Discard", role: .destructive) { dismiss() }
             }
             // Here too: the app's own waits behind this sheet.
             .modifier(ErrorAlert())
@@ -81,6 +94,16 @@ struct NewGameForm: View {
     @State private var extra: Set<UUID> = []
     /// Those left over stay in the rooms of the board; as it was last time.
     @AppStorage("leftInRooms") private var last = true
+    /// Who was there and with what when the form opened.
+    @State private var opened: [AnyHashable]?
+
+    private var written: [AnyHashable] {
+        let who: [AnyHashable] = players.map { AnyHashable($0.name) }
+        let looks: [AnyHashable] = players.map { AnyHashable($0.look) }
+        let rest: [AnyHashable] = [start, hand, extra]
+        return who + looks + rest
+    }
+    private var changed: Bool { opened != nil && opened != written }
 
     private var inRooms: Bool { given?.inRooms ?? last }
     /// The seats with one card more, if the other iPhone knows them.
@@ -138,7 +161,7 @@ struct NewGameForm: View {
                         // "2/6", or "2/4–5" if some get one more.
                         Text(verbatim: "\(hand.count)/\(fits.lowerBound)" + (fits.count > 1 ? "–\(fits.upperBound)" : ""))
                             .monospacedDigit()
-                            .foregroundStyle(hand.count > fits.upperBound ? Color.red : Color.secondary)
+                            .foregroundStyle(hand.count > fits.upperBound ? Look.red : Color.secondary)
                     }
                 } footer: {
                     Text("Check the cards in your hand.")
@@ -180,9 +203,13 @@ struct NewGameForm: View {
                 }
             }
         }
-        .onAppear(perform: remember)
+        .onAppear {
+            guard opened == nil else { return }
+            remember()
+            opened = written
+        }
         .navigationTitle(Text(kind.title))
-        .formButtons(save: "Start", ready: ready) {
+        .formButtons(save: "Start", ready: ready, changed: changed) {
             let game = NewGame(
                 kind: kind,
                 players: players.map(\.name),
@@ -344,7 +371,7 @@ struct TransferForm: View {
         // What the other side had is not this one's.
         .onChange(of: from) { if store.game(index)?.kind == .money { resource = 0 } }
         .navigationTitle("New transfer")
-        .formButtons(save: "Save", ready: !transfers.isEmpty) {
+        .formButtons(save: "Save", ready: !transfers.isEmpty, changed: amount != nil || trading) {
             if store.transfer(transfers, in: index) { dismiss() }
         }
     }
@@ -444,15 +471,17 @@ struct NoteForm: View {
     @Environment(\.dismiss) private var dismiss
     let index: UInt32
     @State private var note = ""
+    /// The one it had.
+    private var saved: String { store.game(index)?.note ?? "" }
 
     var body: some View {
         Form {
             TextField("Note", text: $note, axis: .vertical)
                 .lineLimit(6...)
         }
-        .onAppear { note = store.game(index)?.note ?? "" }
+        .onAppear { note = saved }
         .navigationTitle("Note")
-        .formButtons(save: "Save", ready: true) {
+        .formButtons(save: "Save", ready: true, changed: note != saved) {
             if store.setNote(note, of: index) { dismiss() }
         }
     }

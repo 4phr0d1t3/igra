@@ -39,7 +39,7 @@ struct CardRows: View {
             if !writing && sheet.conflict {
                 Section {
                     Label("Something doesn't add up: check the last things you wrote.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.orange)
                 }
             }
             if !writing && sheet.solution.contains(where: { $0 != nil }) {
@@ -48,7 +48,7 @@ struct CardRows: View {
                         Label {
                             Text(verbatim: Card.name(card)).font(.headline)
                         } icon: {
-                            Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                            Image(systemName: "checkmark.seal.fill").foregroundStyle(Look.green)
                         }
                     }
                 }
@@ -243,15 +243,15 @@ struct MarkSquare: View {
     var body: some View {
         ZStack {
             // All of the square, up to its lines.
-            if mark == .yes { Color.green.opacity(faint ? 0.35 : 1) }
+            if mark == .yes { Look.green.opacity(faint ? 0.2 : 1) }
             switch mark {
             case .yes:
                 Glyph(name: "checkmark", size: size)
-                    .foregroundStyle(faint ? Color.green : Color.white)
+                    .foregroundStyle(faint ? Look.green : Look.green.ink)
                     .offset(y: numbers.isEmpty ? 0 : -2)
             case .no:
                 Glyph(name: "xmark", size: size * 0.8)
-                    .foregroundStyle(faint ? Color.secondary.opacity(0.5) : Color.primary)
+                    .foregroundStyle(faint ? Color.secondary : Color.primary)
                     .offset(y: numbers.isEmpty ? 0 : -2)
             case .unknown:
                 Text(verbatim: evenRows(numbers))
@@ -269,10 +269,12 @@ struct MarkSquare: View {
             // the next ones go to the right.
             if mark != .unknown && !numbers.isEmpty {
                 Text(verbatim: numbers.map(String.init).joined(separator: " "))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(mark == .yes && !faint ? Color.white : Color.primary)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(mark == .yes && !faint ? Look.green.ink : Color.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.8)
+                    // Larger, they would cover the mark.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .padding(.horizontal, 4)
             }
         }
@@ -431,7 +433,7 @@ struct SheetBar: View {
             } else if let sheet = store.sheet(game.index, plays: nil) {
                 if sheet.conflict {
                     Label("Something doesn't add up: check the last things you wrote.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Look.orange)
                 } else {
                     solution(sheet.solution)
                 }
@@ -452,7 +454,7 @@ struct SheetBar: View {
                 Text("Solution")
             } icon: {
                 Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(cards.contains(nil) ? Color.secondary : Color.green)
+                    .foregroundStyle(cards.contains(nil) ? Color.secondary : Look.green)
             }
             Spacer(minLength: 0)
             // One of each group, in the sheet's order.
@@ -470,6 +472,8 @@ struct RumorForm: View {
     @Environment(\.dismiss) private var dismiss
     let index: UInt32
     @State private var draft = SuggestionDraft()
+
+    private var changed: Bool { draft.cards.contains { $0 != nil } }
 
     var body: some View {
         Form {
@@ -506,7 +510,7 @@ struct RumorForm: View {
         // Whose turn it should be, until the user says otherwise.
         .onAppear { if let game = store.game(index) { draft.asker = store.nextAsker(game) } }
         .navigationTitle("Rumor")
-        .formButtons(save: "Save", ready: draft.input != nil) {
+        .formButtons(save: "Save", ready: draft.input != nil, changed: changed) {
             if let input = draft.input, store.suggest(input, in: index) { dismiss() }
         }
     }
@@ -534,7 +538,7 @@ struct RumorForm: View {
         }
         .accessibilityAddTraits(picked ? .isSelected : [])
         if picked {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.borderedProminent).foregroundStyle(store.accent.ink)
         } else {
             button.buttonStyle(.bordered).tint(.primary)
         }
