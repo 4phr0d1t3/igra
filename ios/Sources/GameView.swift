@@ -79,7 +79,7 @@ struct GamePicker: View {
             RoundedRectangle(cornerRadius: 16)
                 .fill(kind.color)
                 .frame(width: 64, height: 64)
-                .overlay { kind.icon.resizable().scaledToFit().frame(width: 36, height: 36).foregroundStyle(kind.color.ink) }
+                .overlay { kind.icon.resizable().scaledToFit().frame(width: 36, height: 36).foregroundStyle(.white) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind.title).font(.title3.weight(.semibold))
@@ -343,8 +343,8 @@ struct PlayerCards: View {
                 }
             }
         }
-        .animation(Motion.calm(.default), value: has)
-        .animation(Motion.calm(.default), value: cards)
+        .animation(.default, value: has)
+        .animation(.default, value: cards)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
@@ -423,7 +423,7 @@ struct PlayerCards: View {
                         .frame(maxWidth: 14, minHeight: 12, maxHeight: 12)
                 }
                 if estate.cards(of: seat) > 0 {
-                    Image(systemName: "key.fill").font(.caption).foregroundStyle(Look.orange)
+                    Image(systemName: "key.fill").font(.caption).foregroundStyle(.orange)
                         .accessibilityLabel("Get out of jail card")
                 }
             }

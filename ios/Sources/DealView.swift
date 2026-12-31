@@ -66,7 +66,6 @@ struct ButtonLabel: View {
 
 /// A wide button that opens a sheet; the main ones, filled.
 struct SheetButton: View {
-    @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
     let sheet: Sheet
     let title: LocalizedStringKey
@@ -75,7 +74,7 @@ struct SheetButton: View {
 
     var body: some View {
         if main {
-            button.buttonStyle(.borderedProminent).foregroundStyle(store.accent.ink)
+            button.buttonStyle(.borderedProminent)
         } else {
             button.buttonStyle(.bordered)
         }
@@ -295,7 +294,7 @@ private struct Proposes: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let pitch { DealBar(pitch: pitch) }
             }
-            .animation(Motion.calm(.default), value: pitch == nil)
+            .animation(.default, value: pitch == nil)
             .modifier(Dealing(pitch: pitch, atOnce: false))
     }
 }
@@ -318,7 +317,7 @@ private struct DealBar: View {
                 Button { table.propose(pitch, with: nil) } label: { Text("Confirm").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .tint(Look.green)
+                    .tint(.green)
             } else {
                 let close = table.canFeel(pitch.to)
                 let targets = table.targets(pitch)
@@ -556,7 +555,7 @@ struct ProposalRows: View {
             Label {
                 Text("Done").font(.headline)
             } icon: {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Look.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
         case .declined?: failed("They said no.")
         case .notEnough?: failed("There is not enough to pay that.")
@@ -571,7 +570,7 @@ struct ProposalRows: View {
         Label {
             Text(why)
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Look.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
         Button("Try again", action: again)
     }
@@ -742,7 +741,7 @@ struct JoinView: View {
                     }
                 }
                 Section { state } footer: {
-                    if table.turnedDown { Text("They said no.").foregroundStyle(Look.red) }
+                    if table.turnedDown { Text("They said no.").foregroundStyle(.red) }
                 }
             }
         }
@@ -810,7 +809,7 @@ struct DeniedRows: View {
         Label {
             Text("Igra can't find other iPhones: turn on Local Network for it in Settings.")
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Look.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
         Button("Open Settings") {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

@@ -438,7 +438,7 @@ struct VillageRow: View {
             }
             Spacer(minLength: 0)
             ForEach([StepKind.longestRoad, .largestArmy].filter { village.count($0) > 0 }, id: \.self) { step in
-                Image(systemName: step.icon).foregroundStyle(Look.orange).accessibilityLabel(Text(step.title))
+                Image(systemName: step.icon).foregroundStyle(.orange).accessibilityLabel(Text(step.title))
             }
         }
         .font(.footnote)

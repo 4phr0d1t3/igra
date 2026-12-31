@@ -164,14 +164,10 @@ struct Swatch: View {
             .frame(width: 28, height: 28)
             .overlay {
                 if let symbol = Site.symbol(place) {
-                    Image(systemName: symbol).font(.footnote).foregroundStyle(Site.color(place).ink)
+                    Image(systemName: symbol).font(.footnote).foregroundStyle(.white)
                 }
             }
-            // Its group is only told by its color. A station's or a company's
-            // symbol adds nothing to the name.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: Site.color(place).spoken))
-            .accessibilityHidden(Site.symbol(place) != nil)
+            .accessibilityHidden(true)
     }
 }
 
@@ -181,12 +177,12 @@ struct Buildings: View {
 
     var body: some View {
         if level >= Site.hotel {
-            Image(systemName: "building.fill").foregroundStyle(Look.red).accessibilityLabel("Hotel")
+            Image(systemName: "building.fill").foregroundStyle(.red).accessibilityLabel("Hotel")
         } else if level > 0 {
             HStack(spacing: 2) {
                 ForEach(0..<Int(level), id: \.self) { _ in Image(systemName: "house.fill") }
             }
-            .foregroundStyle(Look.green)
+            .foregroundStyle(.green)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Houses")
             .accessibilityValue(Text(Int(level), format: .number))
@@ -345,7 +341,7 @@ struct JailSwatch: View {
         RoundedRectangle(cornerRadius: 6)
             .fill(.orange)
             .frame(width: 28, height: 28)
-            .overlay { Image(systemName: "key.fill").font(.footnote).foregroundStyle(Color.orange.ink) }
+            .overlay { Image(systemName: "key.fill").font(.footnote).foregroundStyle(.white) }
             .accessibilityHidden(true)
     }
 }
@@ -435,7 +431,7 @@ struct BankRows: View {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(color)
                     .frame(width: 28, height: 28)
-                    .overlay { Image(systemName: icon).font(.footnote).foregroundStyle(color.ink) }
+                    .overlay { Image(systemName: icon).font(.footnote).foregroundStyle(.white) }
                     .accessibilityHidden(true)
                 title.foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
@@ -443,7 +439,7 @@ struct BankRows: View {
                     Text(verbatim: amount)
                         .monospacedDigit()
                         .fontWeight(.semibold)
-                        .foregroundStyle(gets ? Look.green : Color.primary)
+                        .foregroundStyle(gets ? Color.green : Color.primary)
                 } else {
                     Image(systemName: "chevron.forward")
                         .font(.footnote.weight(.semibold))
@@ -976,7 +972,7 @@ struct HousesView: View {
                 }
                 .disabled(total == 0 || short)
             } footer: {
-                if short { Text("There is not enough to pay that.").foregroundStyle(Look.red) }
+                if short { Text("There is not enough to pay that.").foregroundStyle(.red) }
             }
         }
         // Something was built meanwhile.
@@ -1070,7 +1066,7 @@ struct AuctionRows: View {
                     .font(.title.weight(.semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .animation(Motion.calm(.default), value: auction.amount)
+                    .animation(.default, value: auction.amount)
             }
             SeatPicker(title: "Bid for", seat: Binding(get: { seat }, set: { other = $0 }))
             HStack(spacing: 12) {
@@ -1089,7 +1085,7 @@ struct AuctionRows: View {
                 Button(action: sell) { Text("Sold").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .tint(Look.green)
+                    .tint(.green)
                     .disabled(auction.by == nil)
                 Button("Cancel auction", role: .destructive) { table.stopAuction() }
             }
