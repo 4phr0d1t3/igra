@@ -391,7 +391,7 @@ final class Tabletop: NSObject {
     /// What is proposed to whoever comes close.
     @ObservationIgnored private var ready: Pitch?
     /// The last one proposed, or ready to be.
-    @ObservationIgnored private var latest: Pitch?
+    @ObservationIgnored private(set) var latest: Pitch?
 
     init(store: Store, defaults: UserDefaults = .standard) {
         self.store = store

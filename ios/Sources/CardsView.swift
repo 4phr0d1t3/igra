@@ -476,33 +476,34 @@ struct RumorForm: View {
             if let game = store.game(index) {
                 choices("Who asks") {
                     ForEach(game.seats, id: \.self) { seat in
-                        choice(game.name(seat), draft.asker == seat) { draft.asker = seat }
+                        ChoiceTile(game.name(seat), picked: draft.asker == seat) { draft.asker = seat }
                     }
                 }
                 ForEach(Card.groups, id: \.cards) { group in
                     choices(group.title) {
                         ForEach(group.cards, id: \.self) { card in
-                            choice(Card.name(card), draft.has(card)) { draft.touch(card) }
+                            ChoiceTile(card: card, picked: draft.has(card)) { draft.touch(card) }
                         }
                     }
                 }
                 choices("Who showed a card") {
                     ForEach(game.seats.filter { $0 != draft.asker }, id: \.self) { seat in
-                        choice(game.name(seat), draft.shower == .seat(seat)) { draft.shower = .seat(seat) }
+                        ChoiceTile(game.name(seat), picked: draft.shower == .seat(seat)) { draft.shower = .seat(seat) }
                     }
-                    choice(String(localized: "Nobody"), draft.shower == .nobody) { draft.shower = .nobody }
+                    ChoiceTile(String(localized: "Nobody"), picked: draft.shower == .nobody) { draft.shower = .nobody }
                 }
                 // The last one: nothing moves when it comes.
                 let asked = draft.cards.compactMap { $0 }
                 if draft.seen && !asked.isEmpty {
                     choices("Card shown") {
                         ForEach(asked, id: \.self) { card in
-                            choice(Card.name(card), draft.shown == card) { draft.shown = draft.shown == card ? nil : card }
+                            ChoiceTile(card: card, picked: draft.shown == card) { draft.shown = draft.shown == card ? nil : card }
                         }
                     }
                 }
             }
         }
+        .listSectionSpacing(.compact)
         // Whose turn it should be, until the user says otherwise.
         .onAppear { if let game = store.game(index) { draft.asker = store.nextAsker(game) } }
         .navigationTitle("Rumor")
@@ -511,33 +512,11 @@ struct RumorForm: View {
         }
     }
 
-    private func choices(_ title: LocalizedStringKey, @ViewBuilder _ buttons: () -> some View) -> some View {
+    private func choices(_ title: LocalizedStringKey, @ViewBuilder _ tiles: () -> some View) -> some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8, content: buttons)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+            TileGrid(content: tiles)
         } header: {
             Text(title)
-        }
-    }
-
-    @ViewBuilder
-    private func choice(_ name: String, _ picked: Bool, _ pick: @escaping () -> Void) -> some View {
-        let button = Button(action: pick) {
-            // All of the same height, with one row or two.
-            Text(verbatim: name)
-                .font(.subheadline)
-                .lineLimit(name.contains(" ") ? 2 : 1)
-                .minimumScaleFactor(0.6)
-                .multilineTextAlignment(.center)
-                .onFill(picked ? store.ink : .primary)
-                .frame(maxWidth: .infinity, minHeight: 38)
-        }
-        .accessibilityAddTraits(picked ? .isSelected : [])
-        if picked {
-            button.buttonStyle(.borderedProminent)
-        } else {
-            button.buttonStyle(.bordered).tint(.primary)
         }
     }
 }

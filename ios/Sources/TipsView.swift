@@ -62,12 +62,7 @@ struct TipsView: View {
         } message: {
             Text("Your support means a lot. ❤️")
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close", systemImage: "xmark") { dismiss() }
-            }
-        }
+        .closeButton { dismiss() }
     }
 
     private func tile(_ product: Product) -> some View {

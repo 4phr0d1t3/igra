@@ -154,9 +154,55 @@ struct DealForm: View {
     }
 
     var body: some View {
-        Form {
-            if trades {
-                Section {
+        Group {
+            if deal == .amount { form } else if table.resources { resources } else { places }
+        }
+        .onAppear { typing = deal != .trade }
+        .navigationTitle(deal.title)
+        .proposes(pitch, ready: !pitch.offer.isEmpty, fixed: deal == .trade)
+    }
+
+    /// What is given on the left and what is got on the right. A resource goes
+    /// one way only: adding it to a side clears the other.
+    private var resources: some View {
+        let has = table.has(table.mySeat)
+        return ResourceTable(sides: [
+            .init(title: "You give") { i in
+                let most = has.indices.contains(i) ? has[i] : 0
+                return ResourceTile(resource: i, chosen: gives[i], have: most, ready: gives[i] < most) {
+                    gives[i] += 1
+                    gets[i] = 0
+                } take: {
+                    gives[i] -= 1
+                }
+            },
+            .init(title: "You get") { i in
+                ResourceTile(resource: i, chosen: gets[i], ready: gets[i] < 99) {
+                    gets[i] += 1
+                    gives[i] = 0
+                } take: {
+                    gets[i] -= 1
+                }
+            },
+        ]) {
+            if let with {
+                HStack(spacing: 6) {
+                    Text("With").foregroundStyle(.secondary)
+                    Text(verbatim: table.name(with))
+                }
+                .font(.headline)
+            }
+        }
+    }
+
+    /// The same with money, places and cards to get out of jail: touching one
+    /// chooses it, or lets it go.
+    private var places: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("With")
+                    Spacer(minLength: 8)
                     Picker("With", selection: Binding(
                         get: { partner },
                         set: {
@@ -168,97 +214,117 @@ struct DealForm: View {
                             Text(verbatim: table.name($0)).tag($0)
                         }
                     }
+                    .labelsHidden()
+                    .tint(.primary)
                 }
-                side("You get", $theirs, of: partner)
-                side("You give", $mine, of: table.mySeat)
-            } else if deal == .trade {
-                if let with { Section { LabeledContent("With") { Text(verbatim: table.name(with)) } } }
-                steppers("You get", $gets, other: $gives)
-                steppers("You give", $gives, other: $gets)
-            } else {
-                Section {
-                    Picker("What", selection: $paying) {
-                        Text("Request").tag(false)
-                        Text("Pay").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("With", selection: $withBank) {
-                        Text("A player").tag(false)
-                        Text("Bank").tag(true)
-                    }
-                } header: {
-                    NameHeader(seat: by)
-                }
-                Section {
-                    TextField("Amount", value: $amount, format: .number)
-                        .keyboardType(.numberPad)
-                        .font(.largeTitle.weight(.semibold))
-                        .monospacedDigit()
-                        .focused($typing)
+                .padding(.leading, 14)
+                .frame(minHeight: 48)
+                .choice()
+                HStack(alignment: .top, spacing: 10) {
+                    side("You give", $mine, of: table.mySeat)
+                    side("You get", $theirs, of: partner)
                 }
             }
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .onAppear { typing = deal != .trade }
-        .navigationTitle(deal.title)
-        .proposes(pitch, ready: !pitch.offer.isEmpty)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                Picker("What", selection: $paying) {
+                    Text("Request").tag(false)
+                    Text("Pay").tag(true)
+                }
+                .pickerStyle(.segmented)
+                Picker("With", selection: $withBank) {
+                    Text("A player").tag(false)
+                    Text("Bank").tag(true)
+                }
+            } header: {
+                NameHeader(seat: by)
+            }
+            Section {
+                TextField("Amount", value: $amount, format: .number)
+                    .keyboardType(.numberPad)
+                    .font(.largeTitle.weight(.semibold))
+                    .monospacedDigit()
+                    .focused($typing)
+            }
+        }
     }
 
     /// Money, and what the player has that can change hands.
-    @ViewBuilder
     private func side(_ title: LocalizedStringKey, _ side: Binding<Half>, of seat: UInt8) -> some View {
-        Section(title) {
-            LabeledContent("Money") {
-                TextField("Money", value: side.money, format: .number)
-                    .keyboardType(.numberPad)
-                    .multilineTextAlignment(.trailing)
-            }
+        VStack(spacing: 8) {
+            ColumnTitle(title: title)
+            MoneyTile(amount: side.money)
             if let estate = table.estate {
                 ForEach(estate.places(of: seat).filter { !estate.deeds[Int($0)].built }, id: \.self) { place in
-                    Toggle(isOn: has(side, Thing.place(place))) {
-                        HStack(spacing: 12) {
-                            Swatch(place: place)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: Site.name(place, table.placeNames))
-                                if estate.deeds[Int(place)].mortgaged {
-                                    Text("Mortgaged").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+                    thing(side, Thing.place(place)) { picked in
+                        SideTile(
+                            place: place, names: table.placeNames,
+                            note: estate.deeds[Int(place)].mortgaged ? Text("Mortgaged") : nil, picked: picked)
                     }
-                    .toggleStyle(.check)
                 }
                 if estate.cards(of: seat) > 0 {
-                    Toggle("Get out of jail card", isOn: has(side, Thing.jail)).toggleStyle(.check)
+                    thing(side, Thing.jail) { picked in
+                        SideTile(
+                            color: JailSwatch.color, symbol: JailSwatch.symbol, title: Text("Get out of jail card"),
+                            picked: picked)
+                    }
                 }
                 // Who gets it pays it.
                 let getter = seat == partner ? table.mySeat : partner
                 ForEach(table.interests(Offer(gets: side.wrappedValue.amounts), by: getter, with: seat), id: \.self) { interest in
-                    LabeledContent("Mortgage interest") { Text(verbatim: table.text(interest)) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Mortgage interest").foregroundStyle(.secondary)
+                        Text(verbatim: table.text(interest))
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
     }
 
-    private func has(_ side: Binding<Half>, _ thing: UInt8) -> Binding<Bool> {
-        Binding(
-            get: { side.wrappedValue.things.contains(thing) },
-            set: { on in
-                if on { side.wrappedValue.things.insert(thing) } else { side.wrappedValue.things.remove(thing) }
-            })
+    private func thing(_ side: Binding<Half>, _ thing: UInt8, tile: (Bool) -> SideTile) -> some View {
+        let picked = side.wrappedValue.things.contains(thing)
+        return Button { side.wrappedValue.things.formSymmetricDifference([thing]) } label: { tile(picked) }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(picked ? .isSelected : [])
+            .sensoryFeedback(.selection, trigger: picked)
     }
+}
 
-    /// A resource goes one way only: adding it to a side clears the other.
-    private func steppers(_ title: LocalizedStringKey, _ side: Binding<[UInt32]>, other: Binding<[UInt32]>) -> some View {
-        Section(title) {
-            ForEach(Resource.names.indices, id: \.self) { i in
-                ResourceStepper(resource: i, amount: Binding(
-                    get: { side.wrappedValue[i] },
-                    set: { now in
-                        side.wrappedValue[i] = now
-                        if now > 0 { other.wrappedValue[i] = 0 }
-                    }))
-            }
-        }
+/// How much money goes on a side of a trade.
+private struct MoneyTile: View {
+    @Environment(Store.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @Binding var amount: UInt32?
+    @FocusState private var typing: Bool
+    @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 60
+
+    var body: some View {
+        let picked = (amount ?? 0) > 0
+        TextField("Money", value: $amount, format: .number)
+            // The app's color can't be read on light.
+            .foregroundStyle(picked && scheme == .dark ? store.accent : Color.primary)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.center)
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .focused($typing)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .choice(picked)
+            // All of it, not only where the text is.
+            .onTapGesture { typing = true }
     }
 }
 
@@ -274,33 +340,48 @@ struct NameHeader: View {
 
 extension View {
     /// Under a form where a proposal is written: as soon as it is `ready`,
-    /// the other iPhone can be brought close.
-    func proposes(_ pitch: Pitch, ready: Bool) -> some View {
-        modifier(Proposes(pitch: ready ? pitch : nil))
+    /// the other iPhone can be brought close. With a `fixed` bar, what is
+    /// touched doesn't move when it is, and it says the whole deal. On a page
+    /// `pushed` over another one, the system already has a way back.
+    func proposes(_ pitch: Pitch, ready: Bool, fixed: Bool = false, pushed: Bool = false) -> some View {
+        modifier(Proposes(offered: pitch, complete: ready, fixed: fixed, pushed: pushed))
     }
 }
 
 private struct Proposes: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @Environment(Tabletop.self) private var table
-    let pitch: Pitch?
+    @Environment(Nav.self) private var nav
+    let offered: Pitch
+    let complete: Bool
+    let fixed: Bool
+    let pushed: Bool
 
     func body(content: Content) -> some View {
+        // What was sent stays as it was: once it is done, the page may find
+        // that there is not enough any more, or nothing left to build.
+        let sent = table.proposal == nil ? nil : table.latest
+        let pitch = sent ?? offered
+        let ready = sent != nil || complete
+        // There is nobody to choose nor to come close to: a check is enough.
+        let alone = pitch.to == .bank && !table.canFeel(.bank)
         content
             // What was sent does not change while they answer.
             .disabled(table.proposal != nil)
             .scrollDismissesKeyboard(.interactively)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if fixed || (ready && (!alone || table.proposal != nil)) {
+                    DealBar(pitch: pitch, ready: ready, alone: alone, says: fixed)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let pitch { DealBar(pitch: pitch) }
-            }
-            .animation(.default, value: pitch == nil)
-            .modifier(Dealing(pitch: pitch, atOnce: false))
+            .animation(.default, value: ready)
+            .modifier(Dealing(pitch: ready ? pitch : nil, atOnce: false))
+            .modifier(SheetButtons(
+                close: { if pushed { nav.sheet = nil } else { dismiss() } },
+                pushed: pushed,
+                save: alone
+                    ? .init(title: "Confirm", ready: ready && table.proposal == nil) { table.propose(pitch, with: nil) }
+                    : nil))
     }
 }
 
@@ -308,64 +389,73 @@ private struct Proposes: ViewModifier {
 private struct DealBar: View {
     @Environment(Tabletop.self) private var table
     let pitch: Pitch
+    /// Until then, only the room it takes.
+    let ready: Bool
+    /// With the bank, on the iPhone that is the bank.
+    let alone: Bool
+    /// The whole deal, too.
+    let says: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            if says { DealSummary(pitch: pitch) }
             if let proposal = table.proposal {
                 HStack(spacing: 12) {
                     ProposalRows(proposal: proposal, cancel: again, again: again)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 44)
-            } else if pitch.to == .bank && !table.canFeel(.bank) {
-                // There is nobody to choose nor to come close to.
-                Button { table.propose(pitch, with: nil) } label: { Text("Confirm").onFill(.black).frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(.green)
-            } else {
-                let close = table.canFeel(pitch.to)
-                let targets = table.targets(pitch)
-                let felt = close ? targets.filter { table.isHere($0, pitch) } : []
-                let named = targets.filter { !felt.contains($0) }
-                if close {
-                    HStack(spacing: 12) {
-                        Image(systemName: "iphone.radiowaves.left.and.right")
-                            .font(.title)
-                            .foregroundStyle(.tint)
-                            .symbolEffect(.pulse)
-                        Text(pitch.to == .bank ? CloseRows.bank : CloseRows.player)
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Menu {
-                            Section("If it doesn't work, choose who") {
-                                ForEach(felt, id: \.self) { who($0) }
-                            }
-                        } label: {
-                            Image(systemName: "questionmark.circle").font(.title2).frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("If it doesn't work, choose who")
-                    }
-                }
-                if !named.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(close ? CloseRows.without : CloseRows.choose).font(.caption).foregroundStyle(.secondary)
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(named, id: \.self) { who($0) }
-                            }
-                        }
-                        .scrollIndicators(.hidden)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                }
+            } else if !alone {
+                waiting
+                    .opacity(ready ? 1 : 0)
+                    .disabled(!ready)
+                    .accessibilityHidden(!ready)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.bar)
+    }
+
+    @ViewBuilder
+    private var waiting: some View {
+        let close = table.canFeel(pitch.to)
+        let targets = table.targets(pitch)
+        let felt = close ? targets.filter { table.isHere($0, pitch) } : []
+        let named = targets.filter { !felt.contains($0) }
+        if close {
+            HStack(spacing: 12) {
+                Image(systemName: "iphone.radiowaves.left.and.right")
+                    .font(.title)
+                    .foregroundStyle(.tint)
+                    .symbolEffect(.pulse)
+                Text(pitch.to == .bank ? CloseRows.bank : CloseRows.player)
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Menu {
+                    Section("If it doesn't work, choose who") {
+                        ForEach(felt, id: \.self) { who($0) }
+                    }
+                } label: {
+                    Image(systemName: "questionmark.circle").font(.title2).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("If it doesn't work, choose who")
+            }
+        }
+        if !named.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(close ? CloseRows.without : CloseRows.choose).font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(named, id: \.self) { who($0) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+        }
     }
 
     private func who(_ seat: UInt8?) -> some View {
@@ -376,6 +466,106 @@ private struct DealBar: View {
     private func again() {
         table.withdraw()
         table.feel(pitch)
+    }
+}
+
+/// The whole deal in a line, to look it over before the iPhones come close.
+private struct DealSummary: View {
+    @Environment(Tabletop.self) private var table
+    let pitch: Pitch
+
+    var body: some View {
+        if table.resources {
+            HStack(spacing: 14) {
+                if !pitch.offer.gives.isEmpty { AmountIcons(amounts: pitch.offer.gives, size: 24) }
+                // Something for something: the bank only gives.
+                if pitch.by != .bank { arrow }
+                if !pitch.offer.gets.isEmpty { AmountIcons(amounts: pitch.offer.gets, size: 24) }
+            }
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, minHeight: 28)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(pitch.offer.gives, id: \.resource) { thing($0) }
+                    arrow
+                    if case .houses(_, let houses)? = pitch.job { built(houses) }
+                    ForEach(pitch.offer.gets, id: \.resource) { thing($0) }
+                }
+                .lineLimit(1)
+                // Too many for a line.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: table.text(pitch.offer.gives))
+                    HStack(spacing: 8) {
+                        arrow
+                        Text(verbatim: table.text(pitch.offer.gets))
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            }
+            // The same with one line or two.
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.forward").foregroundStyle(.secondary).accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func thing(_ one: Offer.Amount) -> some View {
+        if let place = Thing.place(of: one.resource) {
+            named(Site.color(place), Text(verbatim: Site.name(place, table.placeNames)))
+        } else if one.resource == Thing.jail {
+            named(JailSwatch.color, Text("Get out of jail card"))
+        } else {
+            Text(one.amount, format: .number).font(.title3.weight(.semibold)).monospacedDigit()
+        }
+    }
+
+    private func named(_ color: Color, _ name: Text) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 4).fill(color).frame(width: 13, height: 20)
+            name.font(.subheadline.weight(.semibold))
+        }
+    }
+
+    private func built(_ houses: Data) -> some View {
+        let count = houses.reduce(0) { $0 + Int($1) }
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(count, format: .number).monospacedDigit()
+            Image(systemName: "house.fill")
+        }
+        .font(.title3.weight(.semibold))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Houses")
+        .accessibilityValue(Text(count, format: .number))
+    }
+}
+
+/// How many of each resource. With many kinds they don't fit in a row.
+struct AmountIcons: View {
+    @Environment(Tabletop.self) private var table
+    let amounts: [Offer.Amount]
+    let size: CGFloat
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                ForEach(amounts, id: \.resource) { one in
+                    HStack(spacing: 4) {
+                        Text(one.amount, format: .number)
+                        ResourceIcon(Int(one.resource), size: size)
+                    }
+                }
+            }
+            Text(verbatim: table.text(amounts))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: table.text(amounts)))
     }
 }
 
@@ -395,15 +585,14 @@ struct WhoPage: View {
                 switch pitch.job {
                 case .work(let place, let work)?:
                     LabeledContent(work.title) { Text(verbatim: Site.name(place, table.placeNames)) }
-                case .houses(let place, let houses)?:
-                    LabeledContent("Build") { Text(verbatim: Site.text(Job.places(place, houses), table.placeNames)) }
                 case .build(let step)?:
                     Label { Text(step.title) } icon: { Image(systemName: step.icon) }
                 case .steal?:
                     if case .seat(let from) = pitch.to {
                         Label("Take a card from \(table.name(from))", systemImage: "hand.raised")
                     }
-                case nil: EmptyView()
+                // Houses are proposed where they are chosen.
+                case .houses?, nil: EmptyView()
                 }
             }
             CloseRows(pitch: pitch)
@@ -514,7 +703,7 @@ struct CloseRows: View {
         }
     }
 
-    static let bank: LocalizedStringKey = "Bring your iPhone close to the bank's: the one that keeps the game."
+    static let bank: LocalizedStringKey = "Bring your iPhone close to the bank's."
     static let player: LocalizedStringKey = "Bring your iPhone close to the other player's."
     static let without: LocalizedStringKey = "Without an iPhone"
     static let choose: LocalizedStringKey = "Choose who"
@@ -602,20 +791,7 @@ struct OfferRows: View {
         LabeledContent {
             Group {
                 if table.resources {
-                    // With many kinds they don't fit in a row.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            ForEach(amounts, id: \.resource) { one in
-                                HStack(spacing: 4) {
-                                    Text(one.amount, format: .number)
-                                    ResourceIcon(Int(one.resource), size: 26)
-                                }
-                            }
-                        }
-                        Text(verbatim: table.text(amounts))
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: table.text(amounts)))
+                    AmountIcons(amounts: amounts, size: 26)
                 } else {
                     Text(verbatim: table.text(amounts))
                 }
@@ -838,17 +1014,5 @@ struct DeniedRows: View {
         Button("Open Settings") {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         }
-    }
-}
-
-extension View {
-    /// For a sheet with nothing to save.
-    func closeButton(_ close: @escaping () -> Void) -> some View {
-        navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark", action: close)
-                }
-            }
     }
 }

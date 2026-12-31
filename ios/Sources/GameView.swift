@@ -140,7 +140,6 @@ struct TableView: View {
                 Section { PlayerCards(table, only: [table.mySeat], large: true, touch: bare ? { nav.sheet = .transfer(game.index, $0) } : nil) }
                 // Bankrupt, it goes on being the bank: the others are touched.
                 if table.playing.contains(table.mySeat) {
-                    if let estate { MyPlaces(estate: estate) }
                     if villages != nil {
                         VillageSections(seat: table.mySeat)
                     } else {
@@ -148,7 +147,10 @@ struct TableView: View {
                             DealButtons(resources: game.kind == .resources, board: estate != nil, seat: table.mySeat)
                         }
                     }
-                    if estate != nil { BankRows(seat: table.mySeat) }
+                    if let estate {
+                        MyPlaces(estate: estate)
+                        BankRows(seat: table.mySeat)
+                    }
                 }
                 Section {
                     PlayerCards(table, only: table.others) {
@@ -203,9 +205,11 @@ struct GuestView: View {
                 if game.villages != nil {
                     VillageSections(seat: table.mySeat)
                 } else if !game.out.contains(table.mySeat) {
-                    if let estate = game.estate { MyPlaces(estate: estate) }
                     Section { DealButtons(resources: game.resources, board: game.estate != nil, seat: table.mySeat) }
-                    if game.estate != nil { BankRows(seat: table.mySeat) }
+                    if let estate = game.estate {
+                        MyPlaces(estate: estate)
+                        BankRows(seat: table.mySeat)
+                    }
                 }
             } else {
                 Section {

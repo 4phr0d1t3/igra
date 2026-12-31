@@ -177,78 +177,161 @@ struct SeatPicker: View {
     }
 }
 
-/// How many of a resource.
-struct ResourceStepper: View {
+/// A resource in a form: touching it adds one, and what is chosen has a minus
+/// on its left. What can't be chosen is faded.
+struct ResourceTile: View {
+    @Environment(Store.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var calm
     let resource: Int
-    @Binding var amount: UInt32
-    var most: UInt32 = 99
+    let chosen: UInt32
+    /// How many the player has, where it matters.
+    var have: UInt32?
+    /// One more can be added.
+    let ready: Bool
+    let add: () -> Void
+    /// None where one is chosen, not how many.
+    var take: (() -> Void)?
+    /// The number under the icon, not on its right: five in a row are narrow.
+    var stacked = false
+    /// How far up and down from the middle the two numbers go.
+    @ScaledMetric(relativeTo: .title3) private var step: CGFloat = 7
 
     var body: some View {
-        Stepper(value: $amount, in: 0...most) {
-            LabeledContent {
-                Text(amount, format: .number).monospacedDigit()
-            } label: {
-                Label {
-                    Text(Resource.names[resource])
-                } icon: {
-                    ResourceIcon(resource, size: 24)
+        let picked = chosen > 0
+        let minus = picked && take != nil
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+        ZStack(alignment: .leading) {
+            // Not disabled: the system would fade what is already chosen.
+            Button { if ready { add() } } label: {
+                layout {
+                    Image(Resource.images[resource])
+                        .resizable()
+                        .scaledToFit()
+                        .frame(minWidth: 22, maxWidth: 44, minHeight: 22, maxHeight: 44)
+                    if picked || have != nil { number(picked) }
                 }
+                .foregroundStyle(Color.primary)
+                .opacity(ready || picked ? 1 : 0.45)
+                .padding(8)
+                // In the middle of what the minus leaves free.
+                .padding(.leading, minus ? 44 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .choice(picked)
             }
+            .accessibilityLabel(Text(Resource.names[resource]))
+            .accessibilityValue(have.map { Text("\(Int(chosen)) of \(Int($0))") } ?? Text(chosen, format: .number))
+            .accessibilityAddTraits(picked ? .isSelected : [])
+            .accessibilityRespondsToUserInteraction(ready)
+            if minus, let take { MinusButton(name: Text(Resource.names[resource]), action: take) }
+        }
+        .buttonStyle(.plain)
+        .animation(calm ? nil : .snappy, value: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+
+    /// "3", what there is; "2/3", chosen from it: one up and the other down,
+    /// with a slash between them, or in a line under the icon.
+    private func number(_ picked: Bool) -> some View {
+        HStack(spacing: picked && have != nil && !stacked ? -step / 2 : 0) {
+            if picked {
+                Text(chosen, format: .number)
+                    // The app's color can't be read on light.
+                    .foregroundStyle(scheme == .dark ? store.accent : Color.primary)
+                    .offset(y: have == nil || stacked ? 0 : -step)
+                if let have {
+                    if stacked {
+                        Text(verbatim: "/\(have)").fontWeight(.regular).foregroundStyle(.secondary)
+                    } else {
+                        Slash()
+                            .stroke(.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .frame(width: step * 2, height: step * 4)
+                        Text(have, format: .number).fontWeight(.regular).foregroundStyle(.secondary).offset(y: step)
+                    }
+                }
+            } else if let have {
+                Text(have, format: .number)
+            }
+        }
+        .font(stacked ? .headline : .title3.weight(.semibold))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .layoutPriority(1)
+    }
+}
+
+private struct Slash: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         }
     }
 }
 
-/// The five resources: touching one adds one of it.
-struct ResourceTaps: View {
-    @Binding var amounts: [UInt32]
-    let most: UInt32
+/// The five resources, a row each, as tall as there is room for: what is
+/// given on the left and what is got on the right, or a single column. Lying
+/// down there is no height for that: each side is a row.
+struct ResourceTable<Top: View>: View {
+    struct Side {
+        var title: LocalizedStringKey?
+        let tile: (Int) -> ResourceTile
+    }
+
+    let sides: [Side]
+    /// Over the resources.
+    @ViewBuilder let top: Top
+    @ScaledMetric private var row: CGFloat = 56
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            ForEach(amounts.indices, id: \.self) { i in
-                VStack(spacing: 4) {
-                    Button {
-                        amounts[i] = min(amounts[i] + 1, most)
-                    } label: {
-                        VStack(spacing: 6) {
-                            ResourceIcon(i, size: 40)
-                            Text(amounts[i], format: .number)
-                                .font(.title2.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(amounts[i] > 0 ? Color.primary : Color.secondary)
-                            Text(Resource.names[i])
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                        }
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: .infinity)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-                        .contentShape(RoundedRectangle(cornerRadius: 16))
-                    }
-                    .accessibilityLabel(Text(Resource.names[i]))
-                    .accessibilityValue(Text(amounts[i], format: .number))
-                    Button {
-                        amounts[i] -= 1
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Take one off")
-                    .disabled(amounts[i] == 0)
-                    .opacity(amounts[i] == 0 ? 0 : 1)
+        GeometryReader { room in
+            let lying = room.size.width > room.size.height && room.size.height < row * 5 + 150
+            ViewThatFits(in: .vertical) {
+                all(lying)
+                ScrollView { all(lying) }
+            }
+            .frame(maxWidth: lying ? .infinity : 620)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+    }
+
+    private func all(_ lying: Bool) -> some View {
+        VStack(spacing: 8) {
+            top
+            if lying {
+                ForEach(sides.indices, id: \.self) { side in
+                    if let title = sides[side].title { ColumnTitle(title: title) }
+                    line(Resource.names.indices.map { (side, $0) }, height: row + 16, stacked: true)
                 }
-                .buttonStyle(.plain)
+            } else {
+                if sides.contains(where: { $0.title != nil }) {
+                    HStack(spacing: 10) {
+                        ForEach(sides.indices, id: \.self) { if let title = sides[$0].title { ColumnTitle(title: title) } }
+                    }
+                }
+                ForEach(Resource.names.indices, id: \.self) { i in
+                    line(sides.indices.map { ($0, i) }, height: row, stacked: false)
+                }
             }
         }
-        .sensoryFeedback(.selection, trigger: amounts)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    /// Of each, its side and its resource.
+    private func line(_ tiles: [(side: Int, resource: Int)], height: CGFloat, stacked: Bool) -> some View {
+        HStack(spacing: 10) {
+            ForEach(tiles.indices, id: \.self) { tile(tiles[$0].side, tiles[$0].resource, stacked: stacked) }
+        }
+        .frame(minHeight: height, idealHeight: height, maxHeight: 120)
+    }
+
+    private func tile(_ side: Int, _ resource: Int, stacked: Bool) -> ResourceTile {
+        var tile = sides[side].tile(resource)
+        tile.stacked = stacked
+        return tile
     }
 }
 
@@ -266,15 +349,19 @@ struct GiveView: View {
 
     var body: some View {
         let offer = Offer(gives: Offer.amounts(amounts))
-        Form {
-            Section {
-                ResourceTaps(amounts: $amounts, most: 19)
-            } footer: {
-                Text("What a player gets from the bank with this roll.")
-            }
+        ResourceTable(sides: [
+            .init { i in
+                ResourceTile(resource: i, chosen: amounts[i], ready: amounts[i] < 19) {
+                    amounts[i] += 1
+                } take: {
+                    amounts[i] -= 1
+                }
+            },
+        ]) {
+            Text("What a player gets from the bank with this roll.").font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("Give")
-        .proposes(Pitch(offer: offer, by: .bank), ready: !offer.isEmpty)
+        .proposes(Pitch(offer: offer, by: .bank), ready: !offer.isEmpty, fixed: true)
     }
 }
 
@@ -284,35 +371,40 @@ struct SwapView: View {
     /// Whose resources they are.
     let seat: UInt8
     @State private var rate: UInt32 = 4
-    @State private var give: UInt8 = 0
-    @State private var get: UInt8 = 1
+    @State private var given: Int?
+    @State private var wanted: Int?
 
     var body: some View {
         let has = table.has(seat)
-        let enough = has.indices.contains(Int(give)) && has[Int(give)] >= rate
-        Form {
-            Section {
-                Picker("Rate", selection: $rate) {
-                    ForEach([UInt32(4), 3, 2], id: \.self) { Text(verbatim: "\($0) : 1").tag($0) }
-                }
-            } header: {
-                NameHeader(seat: seat)
-            } footer: {
-                Text("3 : 1 or 2 : 1 only if you have the port.")
+        let enough = has.indices.filter { has[$0] >= rate }
+        // With only one to give, there is nothing to choose.
+        let give = given.flatMap { enough.contains($0) ? $0 : nil } ?? (enough.count == 1 ? enough.first : nil)
+        let get = wanted == give ? nil : wanted
+        ResourceTable(sides: [
+            .init(title: "You give") { i in
+                ResourceTile(
+                    resource: i, chosen: give == i ? rate : 0, have: has.indices.contains(i) ? has[i] : 0,
+                    ready: enough.contains(i), add: { given = i })
+            },
+            .init(title: "You get") { i in
+                ResourceTile(resource: i, chosen: get == i ? 1 : 0, ready: give != i, add: { wanted = i })
+            },
+        ]) {
+            if seat != table.mySeat { Text(verbatim: table.name(seat)).font(.headline) }
+            Picker("Rate", selection: $rate) {
+                ForEach([UInt32(4), 3, 2], id: \.self) { Text(verbatim: "\($0) : 1").tag($0) }
             }
-            Section("You give") { ResourcePicker(resource: $give) }
-            Section("You get") { ResourcePicker(resource: $get) }
-            if !enough {
-                Section { Text("There is not enough to pay that.").foregroundStyle(.secondary) }
-            }
+            .pickerStyle(.segmented)
+            Text("3 : 1 or 2 : 1 only if you have the port.").font(.caption).foregroundStyle(.secondary)
         }
         .navigationTitle("Bank")
         .proposes(
-            Pitch(
-                offer: Offer(
-                    gets: [Offer.Amount(resource: get, amount: 1)], gives: [Offer.Amount(resource: give, amount: rate)]),
-                to: .bank, by: table.by(seat)),
-            ready: enough && give != get)
+            Pitch(offer: Offer(gets: one(get, 1), gives: one(give, rate)), to: .bank, by: table.by(seat)),
+            ready: give != nil && get != nil, fixed: true)
+    }
+
+    private func one(_ resource: Int?, _ amount: UInt32) -> [Offer.Amount] {
+        resource.map { [Offer.Amount(resource: UInt8($0), amount: amount)] } ?? []
     }
 }
 
@@ -447,13 +539,18 @@ struct DiscardView: View {
         let has = table.has(seat)
         let owes = table.robber.map { $0.owes[Int(seat)] } ?? 0
         let chosen = amounts.reduce(0, +)
-        Form {
-            Section {
-                ForEach(has.indices, id: \.self) { ResourceStepper(resource: $0, amount: $amounts[$0], most: has[$0]) }
-            } header: {
-                Text("\(Int(chosen)) of \(Int(owes))")
-            }
-        }
+        ResourceTable(sides: [
+            .init(title: "\(Int(chosen)) of \(Int(owes))") { i in
+                let most = has.indices.contains(i) ? has[i] : 0
+                return ResourceTile(
+                    resource: i, chosen: amounts[i], have: most, ready: amounts[i] < most && chosen < owes
+                ) {
+                    amounts[i] += 1
+                } take: {
+                    amounts[i] -= 1
+                }
+            },
+        ]) {}
         .navigationTitle(Text("\(table.name(seat)) gives back \(Int(owes))"))
         .formButtons(save: "Done", ready: owes > 0 && chosen == owes) {
             table.act(.discard(Offer.amounts(amounts)), for: seat)

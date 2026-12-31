@@ -123,4 +123,22 @@ enum Card {
     ]
 
     static func name(_ card: UInt8) -> String { String(localized: names[Int(card)]) }
+
+    /// A weapon's silhouette, our own, or a room's symbol. Suspects have a
+    /// color (`Shade`).
+    static func image(_ card: UInt8) -> Image? {
+        switch card {
+        case 6..<12: Image(silhouettes[Int(card) - 6])
+        case 12..<21: Image(systemName: symbols[Int(card) - 12])
+        default: nil
+        }
+    }
+
+    private static let silhouettes = [
+        "WeaponKnife", "WeaponCandlestick", "WeaponRevolver", "WeaponRope", "WeaponPipe", "WeaponWrench",
+    ]
+    private static let symbols = [
+        "frying.pan.fill", "pianokeys", "leaf.fill", "fork.knife", "8.circle.fill", "books.vertical.fill",
+        "sofa.fill", "door.left.hand.open", "lamp.desk.fill",
+    ]
 }

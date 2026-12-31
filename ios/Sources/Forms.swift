@@ -27,33 +27,100 @@ extension ToggleStyle where Self == CheckStyle {
 }
 
 extension View {
-    /// Cancel and a green button that saves, for a form in a sheet.
+    /// Cancel and a green check that saves, for a form in a sheet.
     func formButtons(save: LocalizedStringKey, ready: Bool, action: @escaping () -> Void) -> some View {
-        modifier(FormButtons(save: save, ready: ready, action: action))
+        modifier(FormButtons(save: SheetButtons.Save(title: save, ready: ready, action: action)))
+    }
+
+    /// For a sheet with nothing to save.
+    func closeButton(_ close: @escaping () -> Void) -> some View {
+        modifier(SheetButtons(title: "Close", close: close))
     }
 }
 
 private struct FormButtons: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    let save: LocalizedStringKey
-    let ready: Bool
-    let action: () -> Void
+    let save: SheetButtons.Save
 
     func body(content: Content) -> some View {
         content
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(save, action: action)
-                        .tint(.green)
-                        .disabled(!ready)
-                }
-            }
+            .modifier(SheetButtons(close: { dismiss() }, save: save))
             // Here too: the app's own waits behind this sheet.
             .modifier(ErrorAlert())
+    }
+}
+
+/// The buttons of a sheet, as icons: a check that saves and a cross that
+/// closes. On the Duo they go in the system's column, as the app's own do:
+/// the check under the indicators, and the cross at the bottom, away from it.
+struct SheetButtons: ViewModifier {
+    struct Save {
+        let title: LocalizedStringKey
+        let ready: Bool
+        let action: () -> Void
+    }
+
+    @Environment(Nav.self) private var nav
+    var title: LocalizedStringKey = "Cancel"
+    let close: () -> Void
+    /// Over another page: the bar already has the way back, in the cross's place.
+    var pushed = false
+    var save: Save?
+    /// The column reaches this sheet: unfolded, a sheet may not touch it.
+    @State private var reached = true
+
+    func body(content: Content) -> some View {
+        let column = nav.rail && reached
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !column {
+                    if !pushed {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(title, systemImage: "xmark", action: close)
+                        }
+                    }
+                    if let save {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(save.title, systemImage: "checkmark", action: save.action)
+                                .tint(.green)
+                                .disabled(!save.ready)
+                        }
+                    }
+                }
+            }
+            .overlay { if nav.rail { inColumn(shown: column) } }
+    }
+
+    private func inColumn(shown: Bool) -> some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            let width = nav.railOnLeft ? insets.leading : insets.trailing
+            GeometryReader { sheet in
+                if shown {
+                    VStack(spacing: 12) {
+                        if let save {
+                            RoundButton(
+                                systemImage: "checkmark", label: save.title, tint: save.ready ? .green : nil,
+                                ink: save.ready ? .black : .secondary, action: save.action)
+                                .disabled(!save.ready)
+                        }
+                        Spacer(minLength: 0)
+                        RoundButton(systemImage: "xmark", label: title, action: close)
+                    }
+                    // From the screen's top, as the column's.
+                    .padding(.top, max(0, nav.railTop - sheet.frame(in: .global).minY))
+                    .padding(.bottom, 38)
+                    .frame(width: width, height: sheet.size.height)
+                    .position(
+                        x: nav.railOnLeft ? width / 2 : sheet.size.width - width / 2 - RootView.statusShift,
+                        y: sheet.size.height / 2)
+                }
+            }
+            // Above the keyboard: the cross has to be in sight.
+            .ignoresSafeArea(.container)
+            .onChange(of: width, initial: true) { _, now in reached = now >= RoundButton.size }
+        }
     }
 }
 
@@ -145,16 +212,13 @@ struct NewGameForm: View {
                 }
                 ForEach(Card.groups, id: \.cards) { group in
                     Section {
-                        ForEach(group.cards, id: \.self) { card in
-                            Toggle(isOn: Binding(
-                                get: { hand.contains(card) },
-                                set: { if $0 { hand.insert(card) } else { hand.remove(card) } })
-                            ) {
-                                Text(verbatim: Card.name(card))
+                        TileGrid {
+                            ForEach(group.cards, id: \.self) { card in
+                                // No more than were dealt.
+                                ChoiceTile(card: card, picked: hand.contains(card), ready: hand.count < fits.upperBound) {
+                                    hand.formSymmetricDifference([card])
+                                }
                             }
-                            .toggleStyle(.check)
-                            // No more than were dealt.
-                            .disabled(!hand.contains(card) && hand.count >= fits.upperBound)
                         }
                     } header: {
                         Text(group.title)
@@ -180,6 +244,7 @@ struct NewGameForm: View {
                 }
             }
         }
+        .listSectionSpacing(kind == .detective ? .compact : .default)
         .onAppear(perform: remember)
         .navigationTitle(Text(kind.title))
         .formButtons(save: "Start", ready: ready) {
@@ -416,17 +481,10 @@ struct ResourcePicker: View {
                 Button {
                     resource = UInt8(i)
                 } label: {
-                    VStack(spacing: 4) {
-                        ResourceIcon(i, size: 26)
-                            .frame(width: 48, height: 48)
-                            .background(picked ? store.accent.opacity(0.25) : Color(uiColor: .tertiarySystemFill), in: Circle())
-                            .overlay { if picked { Circle().strokeBorder(store.accent, lineWidth: 2) } }
-                        Text(Resource.names[i])
-                            .font(.caption2)
-                            .foregroundStyle(picked ? store.accent : Color.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
+                    ResourceIcon(i, size: 30)
+                        .frame(width: 52, height: 52)
+                        .background(picked ? store.accent.opacity(0.25) : Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .overlay { if picked { Circle().strokeBorder(store.accent, lineWidth: 2) } }
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)

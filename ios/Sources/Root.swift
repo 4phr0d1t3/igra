@@ -125,7 +125,7 @@ struct RootView: View {
     /// The column's width the last time the system gave one: what Split
     /// View on the left keeps clear.
     @AppStorage("railWidth") private var learnedRailWidth: Double = 0
-    private static let statusShift: CGFloat = 6.5
+    static let statusShift: CGFloat = 6.5
     /// How far left of the column's middle the system centers its status;
     /// none where there is no status to line up with.
     private var shift: CGFloat { nav.reserved > 0 ? 0 : Self.statusShift }
@@ -480,6 +480,8 @@ struct RoundButton: View {
     let label: LocalizedStringKey
     /// Filled with this color and a white icon: green saves, red removes.
     var tint: Color?
+    /// The icon's color, if not the usual one.
+    var ink: Color?
     /// The system's by default; bigger for what is done most.
     var size: CGFloat = RoundButton.size
     let action: () -> Void
@@ -487,7 +489,7 @@ struct RoundButton: View {
     var body: some View {
         Button(action: action) {
             Glyph(name: systemImage, size: size)
-                .foregroundStyle(tint == nil ? Color.primary : Color.white)
+                .foregroundStyle(ink ?? (tint == nil ? Color.primary : Color.white))
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }

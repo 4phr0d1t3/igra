@@ -2705,54 +2705,54 @@
         }
       }
     },
-    "Bring your iPhone close to the bank's: the one that keeps the game.": {
+    "Bring your iPhone close to the bank's.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Acerca tu iPhone al del banco: el que lleva la partida."
+            "value": "Acerca tu iPhone al del banco."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aproxime seu iPhone do iPhone do banco: o que controla o jogo."
+            "value": "Aproxime seu iPhone do iPhone do banco."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approchez votre iPhone de celui de la banque : celui qui gère la partie."
+            "value": "Approchez votre iPhone de celui de la banque."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Halte dein iPhone nah an das der Bank: das iPhone, das die Partie führt."
+            "value": "Halte dein iPhone nah an das der Bank."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avvicina il tuo iPhone a quello della banca: quello che gestisce la partita."
+            "value": "Avvicina il tuo iPhone a quello della banca."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "銀行のiPhone（ゲームを管理しているiPhone）に近づけてください。"
+            "value": "銀行のiPhoneに近づけてください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "게임을 관리하는 은행의 iPhone 가까이 대세요."
+            "value": "은행의 iPhone 가까이 대세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将你的 iPhone 靠近银行的 iPhone，也就是管理对局的那台。"
+            "value": "将你的 iPhone 靠近银行的 iPhone。"
           }
         }
       }
@@ -3537,58 +3537,6 @@
         }
       }
     },
-    "Cards": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tarjetas"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cartas"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cartes"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Karten"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Carte"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "カード"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "카드"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "卡片"
-          }
-        }
-      }
-    },
     "Cards and points": {
       "localizations": {
         "es": {
@@ -3793,6 +3741,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "猫"
+          }
+        }
+      }
+    },
+    "Charge": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cobrar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cobrar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encaisser"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kassieren"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incassa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請求"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收取"
           }
         }
       }
@@ -12685,58 +12685,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "礼帽"
-          }
-        }
-      }
-    },
-    "Total": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Total"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Total"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Total"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gesamt"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Totale"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "合計"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "합계"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "总计"
           }
         }
       }
