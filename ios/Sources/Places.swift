@@ -7,11 +7,11 @@ enum Thing {
     static func place(_ place: UInt8) -> UInt8 { place + 1 }
     static func place(of resource: UInt8) -> UInt8? { (1...28).contains(resource) ? resource - 1 : nil }
 
-    /// "200", "2 🪵", "Blue 1".
+    /// "200", "2 Wood", "Blue 1".
     static func text(_ resource: UInt8, _ amount: UInt32, resources: Bool, names: [String]) -> String {
         let n = amount.formatted()
         if resources {
-            return Resource.icons.indices.contains(Int(resource)) ? "\(n) \(Resource.icons[Int(resource)])" : n
+            return Resource.names.indices.contains(Int(resource)) ? "\(n) \(String(localized: Resource.names[Int(resource)]))" : n
         }
         if let place = place(of: resource) { return Site.name(place, names) }
         guard resource == jail else { return n }
@@ -249,6 +249,7 @@ private struct TileButton: View {
             Text(title)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .onFill(.primary)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
@@ -427,29 +428,66 @@ struct BankRows: View {
         Button {
             nav.sheet = sheet
         } label: {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(color)
-                    .frame(width: 28, height: 28)
-                    .overlay { Image(systemName: icon).font(.footnote).foregroundStyle(.white) }
-                    .accessibilityHidden(true)
-                title.foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
+            IconRow(title: title, icon: icon, color: color) {
                 if let amount {
                     Text(verbatim: amount)
                         .monospacedDigit()
                         .fontWeight(.semibold)
                         .foregroundStyle(gets ? Color.green : Color.primary)
                 } else {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    OpensMark()
                 }
             }
             .opacity(enabled ? 1 : 0.4)
         }
         .disabled(!enabled)
+    }
+}
+
+/// Something to do in a list: its icon, its name, and what it costs or gives.
+/// Where both don't fit side by side, one under the other.
+struct IconRow<Side: View>: View {
+    let title: Text
+    let icon: String
+    let color: Color
+    /// It can't be done now.
+    var faded = false
+    @ViewBuilder let side: Side
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(color)
+                .frame(width: 28, height: 28)
+                .overlay { Image(systemName: icon).font(.footnote).foregroundStyle(.white) }
+                .accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 0)
+                    side
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    name
+                    side
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        // From the name on, as the system does.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 40 }
+    }
+
+    private var name: some View { title.foregroundStyle(faded ? Color.secondary : Color.primary) }
+}
+
+/// At the end of a row that opens something.
+struct OpensMark: View {
+    var body: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
     }
 }
 
@@ -1074,7 +1112,7 @@ struct AuctionRows: View {
                     Button {
                         table.bid(auction.amount + more, for: seat)
                     } label: {
-                        Text(verbatim: "+\(more)").monospacedDigit().frame(maxWidth: .infinity)
+                        Text(verbatim: "+\(more)").monospacedDigit().onFill(.primary).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
@@ -1082,7 +1120,7 @@ struct AuctionRows: View {
                 }
             }
             if !table.isGuest {
-                Button(action: sell) { Text("Sold").frame(maxWidth: .infinity) }
+                Button(action: sell) { Text("Sold").onFill(.black).frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(.green)

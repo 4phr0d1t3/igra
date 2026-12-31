@@ -45,6 +45,18 @@ extension StepKind {
     }
 }
 
+extension StepKind {
+    /// Of the ones that are bought.
+    var color: Color {
+        switch self {
+        case .road: .brown
+        case .settlement: .green
+        case .city: .blue
+        default: .purple
+        }
+    }
+}
+
 extension VillageInfo {
     func count(_ step: StepKind) -> UInt8 {
         switch step {
@@ -59,9 +71,10 @@ extension VillageInfo {
     }
 }
 
-/// What a player can do in a game of resources: what is bought is one touch
-/// away.
-struct VillageButtons: View {
+/// What a player can do in a game of resources, by how often it is done:
+/// giving what the dice say, trading, and building. Each purchase is one
+/// touch away.
+struct VillageSections: View {
     @Environment(Store.self) private var store
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
@@ -71,53 +84,80 @@ struct VillageButtons: View {
     var body: some View {
         // On the page of another player, a trade is with them.
         let mine = seat == table.mySeat
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
+        Section {
+            VStack(spacing: 12) {
                 // The bank's.
                 if mine && !table.isGuest { SheetButton(sheet: .give, title: "Give", icon: "tray.and.arrow.up", main: true) }
-                SheetButton(
-                    sheet: .deal(.trade, with: mine ? nil : seat), title: Deal.trade.title, icon: Deal.trade.icon, main: true)
-                if !mine { bank }
-            }
-            if let villages = table.villages, villages.indices.contains(Int(seat)) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                    ForEach(StepKind.paid.indices, id: \.self) { i in
-                        buy(StepKind.paid[i], cost: store.costs[i], villages[Int(seat)])
-                    }
-                }
-            }
-            if mine {
                 HStack(spacing: 12) {
-                    bank
-                    // It asks who moves it.
-                    SheetButton(sheet: .robber, title: "Robber", icon: "hand.raised")
-                        .disabled(table.robber != nil)
+                    SheetButton(
+                        sheet: .deal(.trade, with: mine ? nil : seat), title: Deal.trade.title, icon: Deal.trade.icon)
+                    SheetButton(sheet: .swap(seat), title: "Bank", icon: "building.columns")
                 }
             }
-            SheetButton(sheet: .points(seat), title: "Cards and points", icon: "trophy")
+            .looseRow()
         }
-        .looseRow()
+        if let villages = table.villages, villages.indices.contains(Int(seat)) {
+            Section("Build") {
+                ForEach(StepKind.paid.indices, id: \.self) { i in
+                    buy(StepKind.paid[i], cost: store.costs[i], villages[Int(seat)])
+                }
+            }
+        }
+        Section {
+            // It asks who moves it.
+            if mine {
+                opens(.robber, Text("Robber"), "hand.raised.fill", .gray, ready: table.robber == nil)
+            }
+            opens(.points(seat), Text("Cards and points"), "trophy.fill", .orange)
+        }
     }
 
-    private var bank: some View { SheetButton(sheet: .swap(seat), title: "Bank", icon: "building.columns") }
+    private func opens(
+        _ sheet: Sheet, _ title: Text, _ icon: String, _ color: Color, ready: Bool = true
+    ) -> some View {
+        row(sheet, ready: ready) {
+            IconRow(title: title, icon: icon, color: color, faded: !ready) { if ready { OpensMark() } }
+        }
+    }
+
+    /// A button only when it can be done: the system could fade a disabled
+    /// one whole, and what the player has would look like what they lack.
+    @ViewBuilder
+    private func row(_ sheet: Sheet, ready: Bool, @ViewBuilder _ label: () -> some View) -> some View {
+        if ready {
+            Button(action: { nav.sheet = sheet }, label: label)
+        } else {
+            label().accessibilityElement(children: .combine)
+        }
+    }
 
     private func buy(_ step: StepKind, cost: [UInt32], _ village: VillageInfo) -> some View {
         let has = table.has(seat)
         let affords = has.count == cost.count && cost.indices.allSatisfy { has[$0] >= cost[$0] }
-        return Button {
-            nav.sheet = .pitch(.build(step, cost: cost, by: table.by(seat)))
-        } label: {
-            VStack(spacing: 6) {
-                ButtonLabel(title: Text(step.title), icon: step.icon).font(.subheadline.weight(.semibold))
-                // As many as it costs.
-                Text(verbatim: cost.indices.map { String(repeating: Resource.icons[$0], count: Int(cost[$0])) }.joined())
+        let ready = village.can.contains(step) && affords
+        return row(.pitch(.build(step, cost: cost, by: table.by(seat))), ready: ready) {
+            IconRow(title: Text(step.title), icon: step.icon, color: step.color, faded: !ready) {
+                CostIcons(cost: cost, has: has)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: table.text(Offer.amounts(cost))))
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
         }
-        .buttonStyle(.bordered)
-        .disabled(!village.can.contains(step) || !affords)
+    }
+}
+
+/// As many drawings as it costs; what the player lacks, faded.
+struct CostIcons: View {
+    let cost: [UInt32]
+    let has: [UInt32]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(cost.indices, id: \.self) { i in
+                ForEach(0..<Int(cost[i]), id: \.self) { n in
+                    ResourceIcon(i, size: 22).opacity(has.indices.contains(i) && Int(has[i]) > n ? 1 : 0.45)
+                }
+            }
+        }
     }
 }
 
@@ -151,7 +191,7 @@ struct ResourceStepper: View {
                 Label {
                     Text(Resource.names[resource])
                 } icon: {
-                    Text(verbatim: Resource.icons[resource])
+                    ResourceIcon(resource, size: 24)
                 }
             }
         }
@@ -171,7 +211,7 @@ struct ResourceTaps: View {
                         amounts[i] = min(amounts[i] + 1, most)
                     } label: {
                         VStack(spacing: 6) {
-                            Text(verbatim: Resource.icons[i]).font(.largeTitle)
+                            ResourceIcon(i, size: 40)
                             Text(amounts[i], format: .number)
                                 .font(.title2.weight(.semibold))
                                 .monospacedDigit()
@@ -222,7 +262,7 @@ extension Offer {
 /// What the bank gives with the dice, on the iPhone that keeps the game: the
 /// player it is brought close to gets it.
 struct GiveView: View {
-    @State private var amounts = [UInt32](repeating: 0, count: Resource.icons.count)
+    @State private var amounts = [UInt32](repeating: 0, count: Resource.names.count)
 
     var body: some View {
         let offer = Offer(gives: Offer.amounts(amounts))
@@ -371,7 +411,8 @@ struct RobberRows: View {
             ForEach(owing, id: \.self) { seat in
                 LabeledContent {
                     if table.runs(seat) {
-                        Button("Choose") { nav.sheet = .discard(seat) }.buttonStyle(.bordered)
+                        Button { nav.sheet = .discard(seat) } label: { Text("Choose").onFill(.primary) }
+                            .buttonStyle(.bordered)
                     }
                 } label: {
                     Text("\(table.name(seat)) gives back \(Int(robber.owes[Int(seat)]))")
@@ -400,7 +441,7 @@ struct DiscardView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
     let seat: UInt8
-    @State private var amounts = [UInt32](repeating: 0, count: Resource.icons.count)
+    @State private var amounts = [UInt32](repeating: 0, count: Resource.names.count)
 
     var body: some View {
         let has = table.has(seat)

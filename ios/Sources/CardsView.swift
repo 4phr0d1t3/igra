@@ -530,6 +530,7 @@ struct RumorForm: View {
                 .lineLimit(name.contains(" ") ? 2 : 1)
                 .minimumScaleFactor(0.6)
                 .multilineTextAlignment(.center)
+                .onFill(picked ? store.ink : .primary)
                 .frame(maxWidth: .infinity, minHeight: 38)
         }
         .accessibilityAddTraits(picked ? .isSelected : [])

@@ -72,8 +72,29 @@ extension GameInfo {
 /// What players have in a game of resources, in Rust's order.
 enum Resource {
     static let names: [LocalizedStringResource] = ["Wood", "Brick", "Wool", "Grain", "Ore"]
-    /// Apple's emoji: SF Symbols has no brick, sheep or wheat.
-    static let icons = ["🪵", "🧱", "🐑", "🌾", "🪨"]
+    /// Drawings of our own: SF Symbols has no brick, sheep or wheat.
+    static let images = ["ResourceWood", "ResourceBrick", "ResourceWool", "ResourceGrain", "ResourceOre"]
+}
+
+/// The drawing of a resource, white on dark and black on light, and as big
+/// as the text around it. Whoever shows it says its name to VoiceOver.
+struct ResourceIcon: View {
+    private let resource: Int
+    @ScaledMetric private var size: CGFloat
+
+    init(_ resource: Int, size: CGFloat) {
+        self.resource = resource
+        _size = ScaledMetric(wrappedValue: size)
+    }
+
+    var body: some View {
+        Image(Resource.images[resource])
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(Color.primary)
+            .accessibilityHidden(true)
+    }
 }
 
 /// The cards of a detective's game, in Rust's order: 6 suspects, 6 weapons

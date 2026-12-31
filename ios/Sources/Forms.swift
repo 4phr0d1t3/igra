@@ -411,14 +411,13 @@ struct ResourcePicker: View {
 
     var body: some View {
         HStack {
-            ForEach(Resource.icons.indices, id: \.self) { i in
+            ForEach(Resource.names.indices, id: \.self) { i in
                 let picked = Int(resource) == i
                 Button {
                     resource = UInt8(i)
                 } label: {
                     VStack(spacing: 4) {
-                        Text(verbatim: Resource.icons[i])
-                            .font(.title2)
+                        ResourceIcon(i, size: 26)
                             .frame(width: 48, height: 48)
                             .background(picked ? store.accent.opacity(0.25) : Color(uiColor: .tertiarySystemFill), in: Circle())
                             .overlay { if picked { Circle().strokeBorder(store.accent, lineWidth: 2) } }

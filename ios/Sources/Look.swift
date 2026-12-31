@@ -12,6 +12,16 @@ enum Look {
 
     /// The tip jar's: the system's pink reads as red, more so under glass.
     static let pink = Color(hex: 0xFF6EB4)
+
+    /// Black or white, the one with more contrast (WCAG) over 0xRRGGBB.
+    static func ink(over rgb: UInt32) -> Color {
+        func linear(_ shift: UInt32) -> Double {
+            let c = Double((rgb >> shift) & 0xFF) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let light = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? .black : .white
+    }
 }
 
 extension Color {
@@ -21,6 +31,20 @@ extension Color {
             green: Double((hex >> 8) & 0xFF) / 255,
             blue: Double(hex & 0xFF) / 255)
     }
+}
+
+extension View {
+    /// The text of a button with a background, in the ink that reads best on
+    /// it. The system writes in white on a filled one, and in the app's color
+    /// on a tinted one, which on light can't be read. Disabled, it is gray.
+    func onFill(_ ink: Color) -> some View { modifier(OnFill(ink: ink)) }
+}
+
+private struct OnFill: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    let ink: Color
+
+    func body(content: Content) -> some View { content.foregroundStyle(enabled ? ink : Color.secondary) }
 }
 
 /// An SF Symbol fitted in a square that is a fixed part of its circle, so

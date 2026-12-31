@@ -215,6 +215,16 @@ final class Store {
     }
     static let ownAccent: UInt8 = 255
 
+    /// Black or white, the one with more contrast over the accent.
+    var ink: Color {
+        switch accentIndex {
+        case Self.ownAccent where accentRGB.count == 3: Look.ink(over: accentRGB.reduce(0) { $0 << 8 | UInt32($1) })
+        case let n where n > 0 && Int(n) <= Look.colors.count: Look.ink(over: Look.colors[Int(n) - 1])
+        // The system's blue: 5.2 to 1 with black, 4 with white.
+        default: .black
+        }
+    }
+
     private func readPreferences() {
         accentIndex = shelf.accent()
         accentRGB = shelf.accentRgb()

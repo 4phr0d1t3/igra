@@ -60,12 +60,13 @@ struct ButtonLabel: View {
             title
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.7)
     }
 }
 
 /// A wide button that opens a sheet; the main ones, filled.
 struct SheetButton: View {
+    @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
     let sheet: Sheet
     let title: LocalizedStringKey
@@ -84,7 +85,11 @@ struct SheetButton: View {
         Button {
             nav.sheet = sheet
         } label: {
-            ButtonLabel(title: Text(title), icon: icon).frame(maxWidth: .infinity)
+            if main {
+                ButtonLabel(title: Text(title).fontWeight(.semibold), icon: icon).onFill(store.ink).frame(maxWidth: .infinity)
+            } else {
+                ButtonLabel(title: Text(title), icon: icon).onFill(.primary).frame(maxWidth: .infinity)
+            }
         }
         .controlSize(.large)
     }
@@ -104,8 +109,8 @@ struct DealForm: View {
     @State private var amount: UInt32?
     @State private var paying = false
     @State private var withBank: Bool
-    @State private var gets = [UInt32](repeating: 0, count: Resource.icons.count)
-    @State private var gives = [UInt32](repeating: 0, count: Resource.icons.count)
+    @State private var gets = [UInt32](repeating: 0, count: Resource.names.count)
+    @State private var gives = [UInt32](repeating: 0, count: Resource.names.count)
     @State private var other: UInt8?
     @State private var theirs = Half()
     @State private var mine = Half()
@@ -245,7 +250,7 @@ struct DealForm: View {
     /// A resource goes one way only: adding it to a side clears the other.
     private func steppers(_ title: LocalizedStringKey, _ side: Binding<[UInt32]>, other: Binding<[UInt32]>) -> some View {
         Section(title) {
-            ForEach(Resource.icons.indices, id: \.self) { i in
+            ForEach(Resource.names.indices, id: \.self) { i in
                 ResourceStepper(resource: i, amount: Binding(
                     get: { side.wrappedValue[i] },
                     set: { now in
@@ -314,7 +319,7 @@ private struct DealBar: View {
                 .frame(minHeight: 44)
             } else if pitch.to == .bank && !table.canFeel(.bank) {
                 // There is nobody to choose nor to come close to.
-                Button { table.propose(pitch, with: nil) } label: { Text("Confirm").frame(maxWidth: .infinity) }
+                Button { table.propose(pitch, with: nil) } label: { Text("Confirm").onFill(.black).frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(.green)
@@ -364,7 +369,7 @@ private struct DealBar: View {
     }
 
     private func who(_ seat: UInt8?) -> some View {
-        Button { table.propose(pitch, with: seat) } label: { Text(verbatim: table.name(seat)) }
+        Button { table.propose(pitch, with: seat) } label: { Text(verbatim: table.name(seat)).onFill(.primary) }
     }
 
     /// Takes it back, and waits for the iPhones to come close again.
@@ -595,11 +600,30 @@ struct OfferRows: View {
 
     private func row(_ title: Text, _ amounts: [Offer.Amount]) -> some View {
         LabeledContent {
-            Text(verbatim: table.text(amounts))
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-                .foregroundStyle(Color.primary)
+            Group {
+                if table.resources {
+                    // With many kinds they don't fit in a row.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            ForEach(amounts, id: \.resource) { one in
+                                HStack(spacing: 4) {
+                                    Text(one.amount, format: .number)
+                                    ResourceIcon(Int(one.resource), size: 26)
+                                }
+                            }
+                        }
+                        Text(verbatim: table.text(amounts))
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: table.text(amounts)))
+                } else {
+                    Text(verbatim: table.text(amounts))
+                }
+            }
+            .font(.title2.weight(.semibold))
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .foregroundStyle(Color.primary)
         } label: {
             title
         }
@@ -607,7 +631,7 @@ struct OfferRows: View {
 }
 
 extension Tabletop {
-    /// "200", "2 🪵 + 1 🐑", "100 + Blue 1".
+    /// "200", "2 Wood + 1 Wool", "100 + Blue 1".
     func text(_ amounts: [Offer.Amount]) -> String {
         let names = placeNames
         return amounts.map { Thing.text($0.resource, $0.amount, resources: resources, names: names) }

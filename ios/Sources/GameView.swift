@@ -141,10 +141,10 @@ struct TableView: View {
                 // Bankrupt, it goes on being the bank: the others are touched.
                 if table.playing.contains(table.mySeat) {
                     if let estate { MyPlaces(estate: estate) }
-                    Section {
-                        if villages != nil {
-                            VillageButtons(seat: table.mySeat)
-                        } else {
+                    if villages != nil {
+                        VillageSections(seat: table.mySeat)
+                    } else {
+                        Section {
                             DealButtons(resources: game.kind == .resources, board: estate != nil, seat: table.mySeat)
                         }
                     }
@@ -201,7 +201,7 @@ struct GuestView: View {
                 if let robber = game.robber { RobberRows(robber: robber) }
                 Section { PlayerCards(table, only: [table.mySeat], large: true) }
                 if game.villages != nil {
-                    Section { VillageButtons(seat: table.mySeat) }
+                    VillageSections(seat: table.mySeat)
                 } else if !game.out.contains(table.mySeat) {
                     if let estate = game.estate { MyPlaces(estate: estate) }
                     Section { DealButtons(resources: game.resources, board: game.estate != nil, seat: table.mySeat) }
@@ -260,7 +260,7 @@ struct PlayerPage: View {
                 Section { PlayerCards(table, only: [seat], large: true) }
                 if seat != table.mySeat && table.running.contains(seat) {
                     if table.villages != nil {
-                        Section { VillageButtons(seat: seat) }
+                        VillageSections(seat: seat)
                     } else if table.estate != nil {
                         Section { DealButtons(resources: false, board: true, seat: seat) }
                         BankRows(seat: seat)
@@ -433,18 +433,12 @@ struct PlayerCards: View {
         }
     }
 
+    /// Its name is only read aloud: the forms where one is chosen write it.
     private func resource(_ i: Int, _ amount: UInt32) -> some View {
         VStack(spacing: 4) {
-            Text(verbatim: Resource.icons[i])
-                .font(.title2)
-                .opacity(amount == 0 ? 0.4 : 1)
-            Text(Resource.names[i])
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            ResourceIcon(i, size: 34).opacity(amount == 0 ? 0.45 : 1)
             Text(amount, format: .number)
-                .font(.headline)
+                .font(.title3.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(amount == 0 ? Color.secondary : Color.primary)
                 .contentTransition(.numericText())
