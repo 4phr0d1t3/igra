@@ -341,6 +341,7 @@ struct PlaceCard: View {
 
 /// The cards to get out of jail of this iPhone's player, among their places.
 struct JailCard: View {
+    @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
     let count: Int
 
@@ -355,7 +356,9 @@ struct JailCard: View {
             }
             .font(.callout.weight(.semibold))
         } foot: {
-            BlockButton(title: "Use it") { nav.sheet = .pitch(.useJail) }
+            BlockButton(title: "Use it") {
+                table.confirm(nav, .jail(use: true)) { nav.sheet = .pitch(.useJail) }
+            }
         }
     }
 }
@@ -378,6 +381,41 @@ extension Pitch {
     private static let jail = [Offer.Amount(resource: Thing.jail, amount: 1)]
     static var useJail: Pitch { Pitch(offer: Offer(gives: jail), to: .bank) }
     static var takeJail: Pitch { Pitch(offer: Offer(gets: jail), to: .bank) }
+}
+
+extension Tabletop {
+    /// What is done with the bank.
+    enum Business {
+        case buy(UInt8, UInt32)
+        case work(UInt8, WorkKind, UInt32)
+        case jail(use: Bool)
+        case build(StepKind, [UInt32])
+    }
+
+    /// On the iPhone that is the bank there is no other one to bring close:
+    /// it is asked first. From the others, coming close is saying yes.
+    func confirm(_ nav: Nav, _ business: Business, by seat: UInt8? = nil, _ action: @escaping () -> Void) {
+        guard !isGuest else { return action() }
+        let who = name(seat ?? mySeat)
+        func pays(_ what: String) -> String { "\(who) → \(name(nil)): \(what)" }
+        let (title, message): (String, String) = switch business {
+        case .buy(let place, let price):
+            ("\(String(localized: "Buy")): \(Site.name(place, placeNames))", pays(price.formatted()))
+        case .work(let place, let work, let amount):
+            (
+                "\(String(localized: work.words)): \(Site.name(place, placeNames))",
+                work.pays ? "\(name(nil)) → \(who): \(amount.formatted())" : pays(amount.formatted())
+            )
+        case .jail(let use):
+            (String(localized: "Get out of jail card"), use ? String(localized: "Use it") : String(localized: "Take one from the bank"))
+        case .build(let step, let cost):
+            (
+                "\(step == .card ? String(localized: "Buy") : String(localized: "Build")): \(String(localized: step.title))",
+                pays(text(Offer.amounts(cost)))
+            )
+        }
+        nav.ask = Ask(title: title, message: message, action: action)
+    }
 }
 
 extension Fee {
@@ -599,10 +637,10 @@ struct AllPlaces: View {
 struct BuyView: View {
     @Environment(Store.self) private var store
     @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
     @Environment(\.dismiss) private var dismiss
     /// Who buys.
     let seat: UInt8
-    @State private var picked: UInt8?
     @State private var pitch: Pitch?
 
     var body: some View {
@@ -623,16 +661,6 @@ struct BuyView: View {
         }
         .navigationTitle("Buy a property")
         .closeButton { dismiss() }
-        // The bank is this same iPhone: nothing else asks first.
-        .confirmationDialog(
-            Text(verbatim: picked.map { Site.name($0, table.placeNames) } ?? ""),
-            isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), titleVisibility: .visible,
-            presenting: picked
-        ) { place in
-            Button("Buy") { pitch = offer(place) }
-        } message: { place in
-            Text(verbatim: "\(table.name(seat)): \(store.places[Int(place)].price.formatted())")
-        }
         .navigationDestination(isPresented: Binding(get: { pitch != nil }, set: { if !$0 { pitch = nil } })) {
             if let pitch { WhoPage(pitch: pitch) }
         }
@@ -640,7 +668,7 @@ struct BuyView: View {
 
     private func tile(_ place: UInt8) -> some View {
         Button {
-            if table.isGuest { pitch = offer(place) } else { picked = place }
+            table.confirm(nav, .buy(place, store.places[Int(place)].price), by: seat) { pitch = offer(place) }
         } label: {
             SideTile(place: place, names: table.placeNames, price: store.places[Int(place)].price)
         }
@@ -788,7 +816,9 @@ struct PlaceView: View {
         } else {
             Section {
                 Button {
-                    pitch = Pitch(offer: Offer(gets: deedOnly, gives: Offer.money(info.price)), to: .bank)
+                    table.confirm(nav, .buy(place, info.price)) {
+                        pitch = Pitch(offer: Offer(gets: deedOnly, gives: Offer.money(info.price)), to: .bank)
+                    }
                 } label: {
                     row("Buy", "cart", info.price.formatted())
                 }
@@ -835,7 +865,9 @@ struct PlaceView: View {
                                 job: .work(place: place, work: work))
                         } else {
                             // The bank is this same iPhone.
-                            table.act(.work(place: place, work: work), for: owner)
+                            table.confirm(nav, .work(place, work, work.amount(info)), by: owner) {
+                                table.act(.work(place: place, work: work), for: owner)
+                            }
                         }
                     } label: {
                         // + if the owner gets it from the bank.
@@ -1131,6 +1163,7 @@ private struct HouseTile: View {
 /// The two cards to get out of jail: one from the bank, and using it.
 struct JailView: View {
     @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
     @Environment(\.dismiss) private var dismiss
     @State private var pitch: Pitch?
 
@@ -1150,12 +1183,12 @@ struct JailView: View {
                 Section {
                     if estate.cards(of: table.mySeat) > 0 {
                         Button("Use it", systemImage: "lock.open") {
-                            pitch = .useJail
+                            table.confirm(nav, .jail(use: true)) { pitch = .useJail }
                         }
                     }
                     if estate.cardsLeft > 0 {
                         Button("Take one from the bank", systemImage: "key") {
-                            pitch = .takeJail
+                            table.confirm(nav, .jail(use: false)) { pitch = .takeJail }
                         }
                     }
                 }
@@ -1220,19 +1253,39 @@ struct AuctionRows: View {
                 }
             }
             if !table.isGuest {
-                Button(action: sell) { Text("Sold").onFill(.black).frame(maxWidth: .infinity) }
+                Button { sell(auction) } label: { Text("Sold").onFill(.black).frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(.green)
                     .disabled(auction.by == nil)
-                Button("Cancel auction", role: .destructive) { table.stopAuction() }
+                Button("Cancel auction", role: .destructive) {
+                    nav.ask = Ask(
+                        title: String(localized: "Cancel auction"), message: Site.name(auction.place, table.placeNames),
+                        removes: true, no: "Back"
+                    ) { table.stopAuction() }
+                }
             }
         }
     }
 
     /// Who bid the most pays bringing their iPhone close, if they have one.
-    private func sell() {
-        guard let by = auction.by, by != table.mySeat, table.here.contains(by) else { return table.sell() }
+    private func sell(_ auction: Auction) {
+        guard let by = auction.by else { return }
+        guard by != table.mySeat, table.here.contains(by) else {
+            let place = Site.name(auction.place, table.placeNames)
+            nav.ask = Ask(
+                title: "\(String(localized: "Sold")): \(place)",
+                message: "\(table.name(by)) → \(table.name(nil)): \(auction.amount.formatted())"
+            ) {
+                if table.auction == auction {
+                    table.sell()
+                } else if let now = table.auction {
+                    // Somebody bid more meanwhile, from their iPhone.
+                    nav.askAgain { sell(now) }
+                }
+            }
+            return
+        }
         nav.sheet = .pitch(Pitch(
             offer: Offer(
                 gets: Offer.money(auction.amount),

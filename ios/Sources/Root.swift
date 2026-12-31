@@ -61,7 +61,6 @@ enum Sheet: Identifiable, Hashable {
     case give, robber
     case points(UInt8)
     case swap(UInt8)
-    case discard(UInt8)
     case bankrupt
     /// Comes in the game of another iPhone.
     case join
@@ -69,6 +68,18 @@ enum Sheet: Identifiable, Hashable {
     case tips
 
     var id: Self { self }
+}
+
+/// Something done with one touch that matters: it is asked first. Nothing
+/// else confirms it, as bringing the iPhones close does.
+struct Ask {
+    let title: String
+    var message = ""
+    /// What it takes away doesn't come back.
+    var removes = false
+    /// Where the title itself says to cancel, or to undo, another word.
+    var no: LocalizedStringKey = "Cancel"
+    let action: () -> Void
 }
 
 /// Where the user is: the tab, the pages pushed, the open sheet.
@@ -81,6 +92,12 @@ final class Nav {
     var sheet: Sheet?
     /// Asks before finishing the game.
     var finishing = false
+    /// What waits for a yes.
+    var ask: Ask?
+    /// A question of ours is on screen: the other iPhones' wait.
+    var asking: Bool { finishing || ask != nil }
+    /// The robber's page has been open: it doesn't open again by itself.
+    var robberSeen = false
     /// There is room for two columns: a Duo unfolded, or an iPhone lying down.
     var wide = false
     /// iPhone Duo: the system's bars stand on the right, and ours join them
@@ -114,6 +131,27 @@ final class Nav {
 
     func close(_ tab: Tab) { paths[tab] = [] }
 
+    /// Takes back the last play, saying which one it is: it can't be done
+    /// again. A detective's sheet is only marked, and touched again.
+    func undo(_ game: GameInfo, _ store: Store) {
+        let plays = store.plays(game.index)
+        guard game.kind != .detective, let last = plays.last else { return store.undo(game.index) }
+        ask = Ask(
+            title: String(localized: "Undo"), message: last.text(game, store.placeNames), removes: true, no: "Back"
+        ) {
+            if store.plays(game.index).count == plays.count {
+                store.undo(game.index)
+            } else {
+                // Another iPhone did something meanwhile: it would be that.
+                self.askAgain { self.undo(game, store) }
+            }
+        }
+    }
+
+    /// Once the question on screen has gone.
+    func askAgain(_ ask: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: ask)
+    }
 }
 
 struct RootView: View {
@@ -200,12 +238,24 @@ struct RootView: View {
         }
         // With a sheet open, its form says it.
         .modifier(ErrorAlert(active: nav.sheet == nil))
-        .modifier(QuestionAlert(active: nav.sheet == nil))
-        .modifier(KnockAlert(active: nav.sheet == nil))
+        .modifier(AskAlert(nav: nav, active: nav.sheet == nil))
+        .modifier(QuestionAlert(active: nav.sheet == nil && !nav.asking))
+        .modifier(KnockAlert(active: nav.sheet == nil && !nav.asking))
+        // Who has cards to give back finds out on their iPhone.
+        .onChange(of: table.owing && nav.sheet == nil && !nav.robberSeen, initial: true) { _, now in
+            guard now else { return }
+            Task {
+                // Once a sheet that was open has gone.
+                try? await Task.sleep(for: .milliseconds(600))
+                if table.owing && nav.sheet == nil && !nav.robberSeen { nav.sheet = .robber }
+            }
+        }
+        .onChange(of: table.robber == nil) { _, now in if now { nav.robberSeen = false } }
         .sheet(item: $nav.sheet) { sheet in
             SheetView(sheet: sheet)
-                .modifier(QuestionAlert())
-                .modifier(KnockAlert())
+                .modifier(AskAlert(nav: nav))
+                .modifier(QuestionAlert(active: !nav.asking))
+                .modifier(KnockAlert(active: !nav.asking))
                 .safeAreaPadding(.leading, nav.reserved)
                 .environment(nav)
                 .tint(store.accent)
@@ -329,7 +379,7 @@ struct Rail: View {
                 if game.kind == .detective {
                     RoundButton(systemImage: "questionmark.bubble", label: "Rumor") { nav.sheet = .rumor(game.index) }
                 }
-                RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { store.undo(game.index) }
+                RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { nav.undo(game, store) }
                     .disabled(store.plays(game.index).isEmpty)
                 RoundMenu(systemImage: "ellipsis", label: "More") { GameMenu(game: game) }
             } else if let game = table.joined {
@@ -583,11 +633,29 @@ struct SheetView: View {
             case .points(let seat): PointsView(seat: seat)
             case .swap(let seat): SwapView(seat: seat)
             case .robber: RobberView()
-            case .discard(let seat): DiscardView(seat: seat)
             case .bankrupt: BankruptView()
             case .join: JoinView()
             case .tips: TipsView()
             }
+        }
+    }
+}
+
+/// What is asked before doing it (`Nav.ask`).
+struct AskAlert: ViewModifier {
+    let nav: Nav
+    var active = true
+
+    func body(content: Content) -> some View {
+        content.alert(
+            Text(verbatim: nav.ask?.title ?? ""),
+            isPresented: Binding(get: { active && nav.ask != nil }, set: { if !$0 && active { nav.ask = nil } }),
+            presenting: nav.ask
+        ) { ask in
+            Button(ask.no, role: .cancel) {}
+            Button("Confirm", role: ask.removes ? .destructive : nil, action: ask.action)
+        } message: { ask in
+            if !ask.message.isEmpty { Text(verbatim: ask.message) }
         }
     }
 }

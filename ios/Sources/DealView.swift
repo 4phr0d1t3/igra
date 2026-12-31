@@ -342,9 +342,13 @@ extension View {
     /// Under a form where a proposal is written: as soon as it is `ready`,
     /// the other iPhone can be brought close. With a `fixed` bar, what is
     /// touched doesn't move when it is, and it says the whole deal. On a page
-    /// `pushed` over another one, the system already has a way back.
-    func proposes(_ pitch: Pitch, ready: Bool, fixed: Bool = false, pushed: Bool = false) -> some View {
-        modifier(Proposes(offered: pitch, complete: ready, fixed: fixed, pushed: pushed))
+    /// `pushed` over another one, the system already has a way back. Where
+    /// there is no iPhone to bring close, a `check` does it instead.
+    func proposes(
+        _ pitch: Pitch, ready: Bool, fixed: Bool = false, pushed: Bool = false, close: LocalizedStringKey = "Cancel",
+        check: (() -> Void)? = nil
+    ) -> some View {
+        modifier(Proposes(offered: pitch, complete: ready, fixed: fixed, pushed: pushed, close: close, check: check))
     }
 }
 
@@ -356,6 +360,8 @@ private struct Proposes: ViewModifier {
     let complete: Bool
     let fixed: Bool
     let pushed: Bool
+    let close: LocalizedStringKey
+    let check: (() -> Void)?
 
     func body(content: Content) -> some View {
         // What was sent stays as it was: once it is done, the page may find
@@ -364,7 +370,7 @@ private struct Proposes: ViewModifier {
         let pitch = sent ?? offered
         let ready = sent != nil || complete
         // There is nobody to choose nor to come close to: a check is enough.
-        let alone = pitch.to == .bank && !table.canFeel(.bank)
+        let alone = check != nil || pitch.to == .bank && !table.canFeel(.bank)
         content
             // What was sent does not change while they answer.
             .disabled(table.proposal != nil)
@@ -377,10 +383,13 @@ private struct Proposes: ViewModifier {
             .animation(.default, value: ready)
             .modifier(Dealing(pitch: ready ? pitch : nil, atOnce: false))
             .modifier(SheetButtons(
+                title: close,
                 close: { if pushed { nav.sheet = nil } else { dismiss() } },
                 pushed: pushed,
                 save: alone
-                    ? .init(title: "Confirm", ready: ready && table.proposal == nil) { table.propose(pitch, with: nil) }
+                    ? .init(title: "Confirm", ready: (check != nil || ready) && table.proposal == nil) {
+                        if let check { check() } else { table.propose(pitch, with: nil) }
+                    }
                     : nil))
     }
 }
@@ -430,7 +439,7 @@ private struct DealBar: View {
                     .font(.title)
                     .foregroundStyle(.tint)
                     .symbolEffect(.pulse)
-                Text(pitch.to == .bank ? CloseRows.bank : CloseRows.player)
+                Text(target)
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
@@ -455,6 +464,15 @@ private struct DealBar: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
+        }
+    }
+
+    /// Whose iPhone to bring it close to.
+    private var target: LocalizedStringKey {
+        switch pitch.to {
+        case .bank: CloseRows.bank
+        case .anyone: CloseRows.player
+        case .seat(let seat): "Bring your iPhone close to \(table.name(seat))'s."
         }
     }
 
@@ -587,12 +605,9 @@ struct WhoPage: View {
                     LabeledContent(work.title) { Text(verbatim: Site.name(place, table.placeNames)) }
                 case .build(let step)?:
                     Label { Text(step.title) } icon: { Image(systemName: step.icon) }
-                case .steal?:
-                    if case .seat(let from) = pitch.to {
-                        Label("Take a card from \(table.name(from))", systemImage: "hand.raised")
-                    }
-                // Houses are proposed where they are chosen.
-                case .houses?, nil: EmptyView()
+                // Houses are proposed where they are chosen, and so is whom
+                // the robber takes a card from.
+                case .houses?, .steal?, nil: EmptyView()
                 }
             }
             CloseRows(pitch: pitch)
@@ -602,10 +617,7 @@ struct WhoPage: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var title: LocalizedStringKey {
-        if pitch.job == .steal { return "Robber" }
-        return pitch.to == .bank ? "Bank" : "With whom?"
-    }
+    private var title: LocalizedStringKey { pitch.to == .bank ? "Bank" : "With whom?" }
 }
 
 extension Job {

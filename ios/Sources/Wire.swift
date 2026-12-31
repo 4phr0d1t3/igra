@@ -9,7 +9,7 @@ enum Radio {
     /// Also in Info.plist (NSBonjourServices).
     static let service = "_igra._tcp"
     /// Goes up when the messages change: other versions are not listed.
-    static let version = "7"
+    static let version = "8"
 
     static var parameters: NWParameters {
         let tcp = NWProtocolTCP.Options()

@@ -14,11 +14,12 @@ struct GameView: View {
                     TableView(game: game)
                         .navigationTitle(Text(game.kind.title))
                         .toolbar { tools(game) }
-                        .confirmationDialog("Finish this game?", isPresented: $nav.finishing, titleVisibility: .visible) {
+                        .alert("Finish this game?", isPresented: $nav.finishing) {
                             ForEach(game.seats, id: \.self) { seat in
                                 Button { store.finish(game.index, winner: seat) } label: { Text(verbatim: game.name(seat)) }
                             }
                             Button("Nobody") { store.finish(game.index, winner: nil) }
+                            Button("Cancel", role: .cancel) {}
                         } message: {
                             Text("Choose who won. It goes to History, where you can see it play by play.")
                         }
@@ -41,7 +42,7 @@ struct GameView: View {
                 Menu("More", systemImage: "ellipsis") { GameMenu(game: game) }
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("Undo", systemImage: "arrow.uturn.backward") { store.undo(game.index) }
+                Button("Undo", systemImage: "arrow.uturn.backward") { nav.undo(game, store) }
                     .disabled(store.plays(game.index).isEmpty)
                 if game.kind == .detective {
                     Button("Rumor", systemImage: "questionmark.bubble") { nav.sheet = .rumor(game.index) }
@@ -101,6 +102,7 @@ struct GamePicker: View {
 struct GameMenu: View {
     static let join: LocalizedStringKey =
         "To play from their iPhone, the others open Igra, touch Join a game and bring it close to this one."
+    static let back: LocalizedStringResource = "To come back, bring the iPhones close again."
 
     @Environment(Tabletop.self) private var table
     @Environment(Nav.self) private var nav
@@ -113,7 +115,11 @@ struct GameMenu: View {
         Button("Note", systemImage: "note.text") { nav.sheet = .note(game.index) }
         Button("Finish game", systemImage: "flag.checkered") { nav.finishing = true }
         if table.here.count > 1 {
-            Button("Disconnect everyone", systemImage: "iphone.slash", role: .destructive) { table.putOut() }
+            Button("Disconnect everyone", systemImage: "iphone.slash", role: .destructive) {
+                nav.ask = Ask(
+                    title: String(localized: "Disconnect everyone"), message: String(localized: Self.back), removes: true
+                ) { table.putOut() }
+            }
         }
     }
 }
@@ -306,9 +312,14 @@ struct BankruptButton: View {
 
 struct GuestMenu: View {
     @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
 
     var body: some View {
-        Button("Leave game", systemImage: "rectangle.portrait.and.arrow.right") { table.leave() }
+        Button("Leave game", systemImage: "rectangle.portrait.and.arrow.right") {
+            nav.ask = Ask(
+                title: String(localized: "Leave game"), message: String(localized: GameMenu.back), removes: true
+            ) { table.leave() }
+        }
     }
 }
 

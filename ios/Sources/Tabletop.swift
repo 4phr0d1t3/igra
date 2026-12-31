@@ -183,8 +183,16 @@ enum Act: Codable {
 struct Robber: Codable, Equatable {
     /// Who moves it.
     var by: UInt8
-    /// By seat, how many each one still has to give back.
+    /// By seat, how many each one had to give back: none with a knight.
+    let asked: [UInt32]
+    /// And how many they still have to.
     var owes: [UInt32]
+
+    init(by: UInt8, owes: [UInt32]) {
+        self.by = by
+        self.owes = owes
+        asked = owes
+    }
 
     /// What is left is taking a card.
     var paid: Bool { owes.allSatisfy { $0 == 0 } }
@@ -417,7 +425,9 @@ final class Tabletop: NSObject {
     var villages: [VillageInfo]? { isGuest ? joined?.villages : store.current.flatMap { store.villages($0.index) } }
     var robber: Robber? { isGuest ? joined?.robber : robbing }
     /// Whom the robber can take a card from.
-    var victims: [UInt8] { playing.filter { $0 != robber?.by && cards($0) > 0 } }
+    func victims(_ robber: Robber) -> [UInt8] { playing.filter { $0 != robber.by && cards($0) > 0 } }
+    /// Somebody this iPhone plays for has cards to give back.
+    var owing: Bool { robber.map { r in running.contains { r.owes[Int($0)] > 0 } } ?? false }
     /// The seats of who is bankrupt.
     var out: [UInt8] {
         isGuest ? joined?.out ?? [] : store.current.map { Array(store.board($0.index).out) } ?? []
@@ -910,7 +920,7 @@ final class Tabletop: NSObject {
             guard let by = q.by, q.with == nil else { return .notAllowed }
             return store.step(step, by: by, in: game.index)
         case .steal?:
-            guard let robbing, robbing.by == q.by, robbing.paid, let from = q.with, victims.contains(from)
+            guard let robbing, robbing.by == q.by, robbing.paid, let from = q.with, victims(robbing).contains(from)
             else { return .notAllowed }
             let outcome = store.steal(from: from, to: robbing.by, in: game.index)
             if outcome == .done { stopRobber() }

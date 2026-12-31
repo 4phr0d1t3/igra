@@ -103,7 +103,8 @@ struct PastGamePage: View {
                 }
             }
             .navigationTitle(Text(game.kind.title))
-            .confirmationDialog("Delete this game?", isPresented: $deleting, titleVisibility: .visible) {
+            .alert("Delete this game?", isPresented: $deleting) {
+                Button("Cancel", role: .cancel) {}
                 Button("Delete game", role: .destructive) {
                     nav.back()
                     store.delete(index)
@@ -111,6 +112,28 @@ struct PastGamePage: View {
             } message: {
                 Text("All its plays are deleted. This can't be undone.")
             }
+        }
+    }
+}
+
+extension PlayInfo {
+    /// What it was, to ask before taking it back. Not for a detective's.
+    func text(_ game: GameInfo, _ names: [String]) -> String {
+        switch detail {
+        case .moves(let transfers, let why):
+            let moves = transfers.map { t in
+                let what = Thing.text(t.resource, t.amount, resources: game.kind == .resources, names: names)
+                return "\(game.name(t.from)) → \(game.name(t.to)): \(what)"
+            }
+            return (moves + (why.map { [$0.text(names)] } ?? [])).joined(separator: "\n")
+        case .out(let seat, _): return "\(game.name(seat)): \(String(localized: "Bankrupt"))"
+        case .step(let seat, let step): return "\(game.name(seat)): \(String(localized: step.past))"
+        case .steal(let from, let to):
+            return "\(game.name(from)) → \(game.name(to)): \(String(localized: "One card"))"
+        case .work(let seat, let places, let work, let amount):
+            return "\(game.name(seat)): \(Site.text(Array(places), names))\n"
+                + "\(String(localized: work.past)): \(work.pays ? "+" : "−")\(amount.formatted())"
+        case .suggestion, .mark: return ""
         }
     }
 }

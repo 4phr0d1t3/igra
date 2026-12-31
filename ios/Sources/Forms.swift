@@ -27,9 +27,12 @@ extension ToggleStyle where Self == CheckStyle {
 }
 
 extension View {
-    /// Cancel and a green check that saves, for a form in a sheet.
-    func formButtons(save: LocalizedStringKey, ready: Bool, action: @escaping () -> Void) -> some View {
-        modifier(FormButtons(save: SheetButtons.Save(title: save, ready: ready, action: action)))
+    /// Cancel and a green check that saves, for a form in a sheet, or on a
+    /// page `pushed` over another one.
+    func formButtons(
+        save: LocalizedStringKey, ready: Bool, pushed: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        modifier(FormButtons(save: SheetButtons.Save(title: save, ready: ready, action: action), pushed: pushed))
     }
 
     /// For a sheet with nothing to save.
@@ -41,12 +44,14 @@ extension View {
 private struct FormButtons: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     let save: SheetButtons.Save
+    let pushed: Bool
 
     func body(content: Content) -> some View {
         content
-            .modifier(SheetButtons(close: { dismiss() }, save: save))
-            // Here too: the app's own waits behind this sheet.
-            .modifier(ErrorAlert())
+            .modifier(SheetButtons(close: { dismiss() }, pushed: pushed, save: save))
+            // Here too: the app's own waits behind this sheet. The page it is
+            // over has its own.
+            .modifier(ErrorAlert(active: !pushed))
     }
 }
 
