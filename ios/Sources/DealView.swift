@@ -114,7 +114,6 @@ struct DealForm: View {
     @State private var other: UInt8?
     @State private var theirs = Half()
     @State private var mine = Half()
-    @FocusState private var typing: Bool
 
     /// One side of a trade on the board.
     private struct Half {
@@ -157,7 +156,6 @@ struct DealForm: View {
         Group {
             if deal == .amount { form } else if table.resources { resources } else { places }
         }
-        .onAppear { typing = deal != .trade }
         .navigationTitle(deal.title)
         .proposes(pitch, ready: !pitch.offer.isEmpty, fixed: deal == .trade)
     }
@@ -167,7 +165,7 @@ struct DealForm: View {
     private var resources: some View {
         let has = table.has(table.mySeat)
         return ResourceTable(sides: [
-            .init(title: "You give") { i in
+            .init(title: Text("You give")) { i in
                 let most = has.indices.contains(i) ? has[i] : 0
                 return ResourceTile(resource: i, chosen: gives[i], have: most, ready: gives[i] < most) {
                     gives[i] += 1
@@ -176,7 +174,7 @@ struct DealForm: View {
                     gives[i] -= 1
                 }
             },
-            .init(title: "You get") { i in
+            .init(title: Text("You get")) { i in
                 ResourceTile(resource: i, chosen: gets[i], ready: gets[i] < 99) {
                     gets[i] += 1
                     gives[i] = 0
@@ -198,39 +196,19 @@ struct DealForm: View {
     /// The same with money, places and cards to get out of jail: touching one
     /// chooses it, or lets it go.
     private var places: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                HStack {
-                    Text("With")
-                    Spacer(minLength: 8)
-                    Picker("With", selection: Binding(
-                        get: { partner },
-                        set: {
-                            other = $0
-                            theirs = Half()
-                        })
-                    ) {
-                        ForEach(partners, id: \.self) {
-                            Text(verbatim: table.name($0)).tag($0)
-                        }
-                    }
-                    .labelsHidden()
-                    .tint(.primary)
-                }
-                .padding(.leading, 14)
-                .frame(minHeight: 48)
-                .choice()
-                HStack(alignment: .top, spacing: 10) {
-                    side("You give", $mine, of: table.mySeat)
-                    side("You get", $theirs, of: partner)
-                }
+        TilePage {
+            ColumnTitle(title: "With")
+            SeatTiles(seats: partners, picked: partner) { seat in
+                guard seat != partner else { return }
+                other = seat
+                theirs = Half()
             }
-            .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.bottom, 8)
+            HStack(alignment: .top, spacing: 10) {
+                side("You give", $mine, of: table.mySeat)
+                side("You get", $theirs, of: partner)
+            }
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 
     private var form: some View {
@@ -241,21 +219,22 @@ struct DealForm: View {
                     Text("Pay").tag(true)
                 }
                 .pickerStyle(.segmented)
-                Picker("With", selection: $withBank) {
-                    Text("A player").tag(false)
-                    Text("Bank").tag(true)
-                }
+                .looseRow()
             } header: {
                 NameHeader(seat: by)
             }
+            Section("With") {
+                HStack(spacing: 8) {
+                    ChoiceTile(String(localized: "A player"), symbol: "person.fill", picked: !withBank) { withBank = false }
+                    ChoiceTile(table.name(nil), symbol: "building.columns.fill", picked: withBank) { withBank = true }
+                }
+                .looseRow()
+            }
             Section {
-                TextField("Amount", value: $amount, format: .number)
-                    .keyboardType(.numberPad)
-                    .font(.largeTitle.weight(.semibold))
-                    .monospacedDigit()
-                    .focused($typing)
+                MoneyTile(amount: $amount, first: true).looseRow()
             }
         }
+        .listSectionSpacing(.compact)
     }
 
     /// Money, and what the player has that can change hands.
@@ -264,20 +243,7 @@ struct DealForm: View {
             ColumnTitle(title: title)
             MoneyTile(amount: side.money)
             if let estate = table.estate {
-                ForEach(estate.places(of: seat).filter { !estate.deeds[Int($0)].built }, id: \.self) { place in
-                    thing(side, Thing.place(place)) { picked in
-                        SideTile(
-                            place: place, names: table.placeNames,
-                            note: estate.deeds[Int(place)].mortgaged ? Text("Mortgaged") : nil, picked: picked)
-                    }
-                }
-                if estate.cards(of: seat) > 0 {
-                    thing(side, Thing.jail) { picked in
-                        SideTile(
-                            color: JailSwatch.color, symbol: JailSwatch.symbol, title: Text("Get out of jail card"),
-                            picked: picked)
-                    }
-                }
+                ThingTiles(estate: estate, owner: seat, things: side.things)
                 // Who gets it pays it.
                 let getter = seat == partner ? table.mySeat : partner
                 ForEach(table.interests(Offer(gets: side.wrappedValue.amounts), by: getter, with: seat), id: \.self) { interest in
@@ -292,10 +258,39 @@ struct DealForm: View {
             }
         }
     }
+}
 
-    private func thing(_ side: Binding<Half>, _ thing: UInt8, tile: (Bool) -> SideTile) -> some View {
-        let picked = side.wrappedValue.things.contains(thing)
-        return Button { side.wrappedValue.things.formSymmetricDifference([thing]) } label: { tile(picked) }
+/// What a player, or the bank, can give of the board: the places without
+/// buildings and the cards to get out of jail. Touching one chooses it, or
+/// lets it go.
+struct ThingTiles: View {
+    @Environment(Tabletop.self) private var table
+    let estate: EstateInfo
+    /// None is the bank.
+    let owner: UInt8?
+    /// As Rust numbers them (`Thing`).
+    @Binding var things: Set<UInt8>
+
+    var body: some View {
+        ForEach(estate.places(of: owner).filter { !estate.deeds[Int($0)].built }, id: \.self) { place in
+            thing(Thing.place(place)) { picked in
+                SideTile(
+                    place: place, names: table.placeNames,
+                    note: estate.deeds[Int(place)].mortgaged ? Text("Mortgaged") : nil, picked: picked)
+            }
+        }
+        if owner.map(estate.cards) ?? estate.cardsLeft > 0 {
+            thing(Thing.jail) { picked in
+                SideTile(
+                    color: JailSwatch.color, symbol: JailSwatch.symbol, title: String(localized: "Get out of jail card"),
+                    picked: picked)
+            }
+        }
+    }
+
+    private func thing(_ thing: UInt8, tile: (Bool) -> SideTile) -> some View {
+        let picked = things.contains(thing)
+        return Button { things.formSymmetricDifference([thing]) } label: { tile(picked) }
             .buttonStyle(.plain)
             .accessibilityAddTraits(picked ? .isSelected : [])
             .sensoryFeedback(.selection, trigger: picked)
@@ -303,10 +298,12 @@ struct DealForm: View {
 }
 
 /// How much money goes on a side of a trade.
-private struct MoneyTile: View {
+struct MoneyTile: View {
     @Environment(Store.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Binding var amount: UInt32?
+    /// Nothing else is left to choose.
+    var first = false
     @FocusState private var typing: Bool
     @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 60
 
@@ -325,6 +322,7 @@ private struct MoneyTile: View {
             .choice(picked)
             // All of it, not only where the text is.
             .onTapGesture { typing = true }
+            .onAppear { if first { typing = true } }
     }
 }
 
@@ -709,7 +707,11 @@ struct CloseRows: View {
             }
             if !named.isEmpty {
                 Section(close && !named.contains(table.mySeat) ? Self.without : Self.choose) {
-                    ForEach(named, id: \.self) { who($0) }
+                    TileGrid {
+                        ForEach(named, id: \.self) { seat in
+                            ChoiceTile(table.name(seat), picked: false) { table.propose(pitch, with: seat) }
+                        }
+                    }
                 }
             }
         }
@@ -913,29 +915,11 @@ struct JoinView: View {
     private var search: some View {
         List {
             if let setup = table.setup {
-                Section("Who are you?") {
-                    ForEach(setup.players.indices.dropFirst(), id: \.self) { i in
-                        Button {
-                            chosen = UInt8(i)
-                            if setup.seat == chosen { settle(setup) } else { table.sit(UInt8(i)) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                if setup.looks.indices.contains(i), setup.looks[i] > 0 {
-                                    LookBadge(kind: .detective, look: setup.looks[i], size: 28)
-                                }
-                                Text(verbatim: setup.players[i])
-                            }
-                        }
-                        .disabled(setup.taken.contains(UInt8(i)))
-                    }
+                whoAreYou(setup.players, looks: Array(setup.looks), taken: setup.taken) { seat in
+                    if setup.seat == seat { settle(setup) } else { table.sit(seat) }
                 }
             } else if let game = table.offered {
-                Section("Who are you?") {
-                    ForEach(game.players.indices.dropFirst(), id: \.self) { i in
-                        Button { table.sit(UInt8(i)) } label: { Text(verbatim: game.players[i]) }
-                            .disabled(game.here.contains(UInt8(i)))
-                    }
-                }
+                whoAreYou(game.players, taken: game.here) { table.sit($0) }
             } else {
                 if table.denied { Section { DeniedRows() } }
                 if table.found.count > 1 {
@@ -964,6 +948,27 @@ struct JoinView: View {
         .sensoryFeedback(.success, trigger: table.offered?.id ?? table.setup?.id) { _, now in now != nil }
         .navigationTitle("Join a game")
         .closeButton { dismiss() }
+    }
+
+    /// The names of the others, those of a detective's game with their color.
+    private func whoAreYou(
+        _ players: [String], looks: [UInt8] = [], taken: [UInt8], sit: @escaping (UInt8) -> Void
+    ) -> some View {
+        Section("Who are you?") {
+            TileGrid {
+                ForEach(players.indices.dropFirst(), id: \.self) { i in
+                    let seat = UInt8(i)
+                    let free = !taken.contains(seat)
+                    let look = looks.indices.contains(i) && Shade.column(looks[i]) != nil ? looks[i] : 0
+                    // The colors are those of the suspects.
+                    ChoiceTile(players[i], card: look > 0 ? look - 1 : nil, picked: free && chosen == seat, ready: free) {
+                        chosen = seat
+                        sit(seat)
+                    }
+                    .accessibilityValue(Text(verbatim: GameKind.detective.lookName(look)))
+                }
+            }
+        }
     }
 
     /// Nothing else is needed from the other iPhone.

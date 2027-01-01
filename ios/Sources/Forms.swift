@@ -345,12 +345,15 @@ struct NewGameForm: View {
     }
 }
 
-/// Who gives, who gets and how much; with resources, also what is given in
-/// return.
+/// A move noted by hand: who gives, who gets and what; with resources, also
+/// what is given in return. Everything is touched, as in a trade.
 struct TransferForm: View {
     @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
     let index: UInt32
+    /// Who gives was touched to open it: the amount is next.
+    private let touched: Bool
 
     private enum Side: Hashable {
         case bank
@@ -361,102 +364,144 @@ struct TransferForm: View {
 
     @State private var from: Side
     @State private var to: Side
-    @State private var amount: UInt32?
-    @State private var resource: UInt8 = 0
-    @State private var trading = false
-    @State private var returned: UInt8 = 1
-    @State private var returnedAmount: UInt32 = 1
-    @FocusState private var typing: Bool
+    @State private var money: UInt32?
+    @State private var things: Set<UInt8> = []
+    @State private var gives = [UInt32](repeating: 0, count: Resource.names.count)
+    @State private var returns = [UInt32](repeating: 0, count: Resource.names.count)
 
     init(index: UInt32, from: UInt8?) {
         self.index = index
+        touched = from != nil
         _from = State(initialValue: from.map(Side.seat) ?? .bank)
         _to = State(initialValue: from == nil ? .seat(0) : .bank)
     }
 
     var body: some View {
-        Form {
+        Group {
             if let game = store.game(index) {
-                Section {
-                    side("From", $from, game)
-                    side("To", $to, game)
-                    Button("Swap", systemImage: "arrow.up.arrow.down") { (from, to) = (to, from) }
-                }
-                if let estate = store.estate(index) { what(estate) }
-                if game.kind == .money && resource == 0 {
-                    Section {
-                        TextField("Amount", value: $amount, format: .number)
-                            .keyboardType(.numberPad)
-                            .font(.largeTitle.weight(.semibold))
-                            .monospacedDigit()
-                            .focused($typing)
-                    }
-                } else if game.kind == .resources {
-                    Section {
-                        ResourcePicker(resource: $resource)
-                        Stepper(value: Binding(get: { amount ?? 1 }, set: { amount = $0 }), in: 1...99) {
-                            LabeledContent("Amount") { Text(amount ?? 1, format: .number) }
-                        }
-                    }
-                    Section {
-                        Toggle("In return", isOn: $trading).toggleStyle(.check)
-                        if trading {
-                            ResourcePicker(resource: $returned)
-                            Stepper(value: $returnedAmount, in: 1...99) {
-                                LabeledContent("Amount") { Text(returnedAmount, format: .number) }
-                            }
-                        }
-                    }
-                }
+                if game.kind == .resources { resources(game) } else { board(game) }
             }
         }
-        .onAppear { typing = store.game(index)?.kind == .money }
         // What the other side had is not this one's.
-        .onChange(of: from) { if store.game(index)?.kind == .money { resource = 0 } }
+        .onChange(of: from) { things = [] }
+        .onChange(of: [from, to]) {
+            gives = fitting(gives, from)
+            returns = fitting(returns, to)
+        }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("New transfer")
         .formButtons(save: "Save", ready: !transfers.isEmpty) {
             if store.transfer(transfers, in: index) { dismiss() }
         }
     }
 
-    private func side(_ title: LocalizedStringKey, _ side: Binding<Side>, _ game: GameInfo) -> some View {
-        Picker(title, selection: side) {
-            Text("Bank").tag(Side.bank)
-            ForEach(game.seats, id: \.self) { Text(verbatim: game.name($0)).tag(Side.seat($0)) }
-            Text("Everyone").tag(Side.everyone)
-        }
+    // MARK: Who
+
+    @ViewBuilder
+    private func people(_ game: GameInfo) -> some View {
+        side("From", $from, $to, game)
+        side("To", $to, $from, game).padding(.bottom, 8)
     }
 
-    /// Money, or something of the board that the side who gives has.
-    @ViewBuilder
-    private func what(_ estate: EstateInfo) -> some View {
-        let owner: UInt8? = if case .seat(let seat) = from { seat } else { nil }
-        let places = from == .everyone ? [] : estate.places(of: owner).filter { !estate.deeds[Int($0)].built }
-        let cards = from == .everyone ? 0 : owner.map(estate.cards) ?? estate.cardsLeft
-        Section {
-            Picker("What", selection: $resource) {
-                Text("Money").tag(UInt8(0))
-                ForEach(places, id: \.self) { Text(verbatim: Site.name($0, store.placeNames)).tag(Thing.place($0)) }
-                if cards > 0 { Text("Get out of jail card").tag(Thing.jail) }
+    private func side(
+        _ title: LocalizedStringKey, _ side: Binding<Side>, _ other: Binding<Side>, _ game: GameInfo
+    ) -> some View {
+        VStack(spacing: 8) {
+            ColumnTitle(title: title)
+            TileGrid {
+                ForEach([Side.bank] + game.seats.map(Side.seat) + [.everyone], id: \.self) { one in
+                    ChoiceTile(name(one, game), picked: side.wrappedValue == one) {
+                        // The one on the other side: they change places.
+                        if other.wrappedValue == one { other.wrappedValue = side.wrappedValue }
+                        side.wrappedValue = one
+                    }
+                }
             }
         }
     }
 
-    /// What is written, as moves; none while it is not one.
+    private func name(_ side: Side, _ game: GameInfo) -> String {
+        switch side {
+        case .bank: table.name(nil)
+        case .everyone: String(localized: "Everyone")
+        case .seat(let seat): game.name(seat)
+        }
+    }
+
+    /// Over what goes from one to the other.
+    private func way(_ from: Side, _ to: Side, _ game: GameInfo) -> Text {
+        Text(verbatim: "\(name(from, game)) → \(name(to, game))")
+    }
+
+    // MARK: What
+
+    private func board(_ game: GameInfo) -> some View {
+        TilePage {
+            people(game)
+            ColumnTitle(way(from, to, game))
+            MoneyTile(amount: $money, first: touched)
+            if single, let estate = store.estate(index) {
+                LazyVGrid(columns: MyPlaces.columns, spacing: 10) {
+                    ThingTiles(estate: estate, owner: giver, things: $things)
+                }
+            }
+        }
+    }
+
+    /// A place or a card of the board can only go from one to another.
+    private var single: Bool { from != to && from != .everyone && to != .everyone }
+
+    /// Whose they are: no seat is the bank.
+    private var giver: UInt8? { if case .seat(let seat) = from { seat } else { nil } }
+
+    private func resources(_ game: GameInfo) -> some View {
+        let (has, have) = (has(from), has(to))
+        return ResourceTable(sides: [
+            .init(title: way(from, to, game)) { tile($0, $gives, $returns, has) },
+            .init(title: way(to, from, game)) { tile($0, $returns, $gives, have) },
+        ]) {
+            people(game)
+        }
+    }
+
+    /// A resource goes one way only, as in a trade.
+    private func tile(_ i: Int, _ side: Binding<[UInt32]>, _ other: Binding<[UInt32]>, _ has: [UInt32]?) -> ResourceTile {
+        let chosen = side.wrappedValue[i]
+        return ResourceTile(resource: i, chosen: chosen, have: has?[i], ready: chosen < has?[i] ?? 99) {
+            side.wrappedValue[i] += 1
+            other.wrappedValue[i] = 0
+        } take: {
+            side.wrappedValue[i] -= 1
+        }
+    }
+
+    /// Nothing of who has their own iPhone: their cards are secret.
+    private func has(_ side: Side) -> [UInt32]? {
+        guard case .seat(let seat) = side, table.shown.indices.contains(Int(seat)) else { return nil }
+        let has = table.shown[Int(seat)]
+        return has.count == Resource.names.count ? has : nil
+    }
+
+    private func fitting(_ amounts: [UInt32], _ side: Side) -> [UInt32] {
+        guard let has = has(side) else { return amounts }
+        return zip(amounts, has).map(min)
+    }
+
+    // MARK: Saving
+
+    /// What is chosen, as moves; none while it is not one.
     private var transfers: [Transfer] {
         guard let game = store.game(index), from != to else { return [] }
-        if game.kind == .money && resource > 0 {
-            // One thing, so between two.
-            let pairs = pairs(game)
-            return pairs.count == 1 ? [Transfer(from: pairs[0].0, to: pairs[0].1, resource: resource, amount: 1)] : []
+        let pairs = pairs(game)
+        if game.kind == .resources {
+            return pairs.flatMap { moves(Offer.amounts(gives), $0, $1) } + pairs.flatMap { moves(Offer.amounts(returns), $1, $0) }
         }
-        let amount = amount ?? (game.kind == .resources ? 1 : 0)
-        guard amount > 0 else { return [] }
-        var moves = pairs(game).map { Transfer(from: $0, to: $1, resource: resource, amount: amount) }
-        if game.kind == .resources && trading {
-            moves += pairs(game).map { Transfer(from: $1, to: $0, resource: returned, amount: returnedAmount) }
-        }
-        return moves
+        let board = single ? things.sorted().map { Offer.Amount(resource: $0, amount: 1) } : []
+        return pairs.flatMap { moves(Offer.money(money ?? 0) + board, $0, $1) }
+    }
+
+    private func moves(_ amounts: [Offer.Amount], _ from: Party, _ to: Party) -> [Transfer] {
+        amounts.map { Transfer(from: from, to: to, resource: $0.resource, amount: $0.amount) }
     }
 
     private func pairs(_ game: GameInfo) -> [(Party, Party)] {
@@ -471,32 +516,6 @@ struct TransferForm: View {
         let givers = parties(from, but: to)
         let takers = parties(to, but: from)
         return givers.flatMap { giver in takers.map { (giver, $0) } }
-    }
-}
-
-/// The five resources, as round buttons.
-struct ResourcePicker: View {
-    @Environment(Store.self) private var store
-    @Binding var resource: UInt8
-
-    var body: some View {
-        HStack {
-            ForEach(Resource.names.indices, id: \.self) { i in
-                let picked = Int(resource) == i
-                Button {
-                    resource = UInt8(i)
-                } label: {
-                    ResourceIcon(i, size: 30)
-                        .frame(width: 52, height: 52)
-                        .background(picked ? store.accent.opacity(0.25) : Color(uiColor: .tertiarySystemFill), in: Circle())
-                        .overlay { if picked { Circle().strokeBorder(store.accent, lineWidth: 2) } }
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(Text(Resource.names[i]))
-                .accessibilityAddTraits(picked ? .isSelected : [])
-            }
-        }
     }
 }
 

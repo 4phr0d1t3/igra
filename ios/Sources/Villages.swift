@@ -46,13 +46,15 @@ extension StepKind {
 }
 
 extension StepKind {
-    /// Of the ones that are bought.
+    /// Behind its icon. What comes of a purchase has the same.
     var color: Color {
         switch self {
-        case .road: .brown
+        case .road, .longestRoad: .brown
         case .settlement: .green
         case .city: .blue
-        default: .purple
+        case .card, .play: .purple
+        case .point: .orange
+        case .largestArmy: .red
         }
     }
 }
@@ -111,25 +113,14 @@ struct VillageSections: View {
     }
 
     private func opens(_ sheet: Sheet, _ title: Text, _ icon: String, _ color: Color) -> some View {
-        row(ready: true) { nav.sheet = sheet } label: { IconRow(title: title, icon: icon, color: color) { OpensMark() } }
-    }
-
-    /// A button only when it can be done: the system could fade a disabled
-    /// one whole, and what the player has would look like what they lack.
-    @ViewBuilder
-    private func row(ready: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        if ready {
-            Button(action: action, label: label)
-        } else {
-            label().accessibilityElement(children: .combine)
-        }
+        Button { nav.sheet = sheet } label: { IconRow(title: title, icon: icon, color: color) { OpensMark() } }
     }
 
     private func buy(_ step: StepKind, cost: [UInt32], _ village: VillageInfo) -> some View {
         let has = table.has(seat)
         let affords = has.count == cost.count && cost.indices.allSatisfy { has[$0] >= cost[$0] }
         let ready = village.can.contains(step) && affords
-        return row(ready: ready) {
+        return ReadyRow(ready: ready) {
             table.confirm(nav, .build(step, cost), by: seat) {
                 nav.sheet = .pitch(.build(step, cost: cost, by: table.by(seat)))
             }
@@ -139,6 +130,22 @@ struct VillageSections: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: table.text(Offer.amounts(cost))))
             }
+        }
+    }
+}
+
+/// A button only when it can be done: the system could fade a disabled one
+/// whole, and what the player has would look like what they lack.
+private struct ReadyRow<Label: View>: View {
+    let ready: Bool
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        if ready {
+            Button(action: action) { label }
+        } else {
+            label.accessibilityElement(children: .combine)
         }
     }
 }
@@ -154,22 +161,6 @@ struct CostIcons: View {
                 ForEach(0..<Int(cost[i]), id: \.self) { n in
                     ResourceIcon(i, size: 22).opacity(has.indices.contains(i) && Int(has[i]) > n ? 1 : 0.45)
                 }
-            }
-        }
-    }
-}
-
-/// Whom this iPhone does it for. Only on the one that keeps the game, when
-/// there are players without an iPhone.
-struct SeatPicker: View {
-    @Environment(Tabletop.self) private var table
-    let title: LocalizedStringKey
-    @Binding var seat: UInt8
-
-    var body: some View {
-        if table.running.count > 1 {
-            Picker(title, selection: $seat) {
-                ForEach(table.running, id: \.self) { Text(verbatim: table.name($0)).tag($0) }
             }
         }
     }
@@ -273,7 +264,7 @@ private struct Slash: Shape {
 /// down there is no height for that: each side is a row.
 struct ResourceTable<Top: View>: View {
     struct Side {
-        var title: LocalizedStringKey?
+        var title: Text?
         let tile: (Int) -> ResourceTile
     }
 
@@ -300,13 +291,13 @@ struct ResourceTable<Top: View>: View {
             top
             if lying {
                 ForEach(sides.indices, id: \.self) { side in
-                    if let title = sides[side].title { ColumnTitle(title: title) }
+                    if let title = sides[side].title { ColumnTitle(title) }
                     line(Resource.names.indices.map { (side, $0) }, height: row + 16, stacked: true)
                 }
             } else {
                 if sides.contains(where: { $0.title != nil }) {
                     HStack(spacing: 10) {
-                        ForEach(sides.indices, id: \.self) { if let title = sides[$0].title { ColumnTitle(title: title) } }
+                        ForEach(sides.indices, id: \.self) { if let title = sides[$0].title { ColumnTitle(title) } }
                     }
                 }
                 ForEach(Resource.names.indices, id: \.self) { i in
@@ -379,12 +370,12 @@ struct SwapView: View {
         let give = given.flatMap { enough.contains($0) ? $0 : nil } ?? (enough.count == 1 ? enough.first : nil)
         let get = wanted == give ? nil : wanted
         ResourceTable(sides: [
-            .init(title: "You give") { i in
+            .init(title: Text("You give")) { i in
                 ResourceTile(
                     resource: i, chosen: give == i ? rate : 0, have: has.indices.contains(i) ? has[i] : 0,
                     ready: enough.contains(i), add: { given = i })
             },
-            .init(title: "You get") { i in
+            .init(title: Text("You get")) { i in
                 ResourceTile(resource: i, chosen: get == i ? 1 : 0, ready: give != i, add: { wanted = i })
             },
         ]) {
@@ -432,22 +423,24 @@ struct PointsView: View {
                 }
                 Section {
                     ForEach([StepKind.play, .point], id: \.self) { step in
-                        Button {
+                        let ready = mine.can.contains(step)
+                        ReadyRow(ready: ready) {
                             // Who doesn't keep the game can't take it back.
                             nav.ask = Ask(title: String(localized: step.title), message: table.name(seat)) {
                                 table.act(.step(step), for: seat)
                             }
                         } label: {
-                            label(step, mine)
+                            IconRow(title: Text(step.title), icon: step.icon, color: step.color, faded: !ready) {
+                                Text(Int(mine.count(step)), format: .number).monospacedDigit().foregroundStyle(Color.secondary)
+                            }
                         }
-                            .disabled(!mine.can.contains(step))
                     }
                     ForEach([StepKind.longestRoad, .largestArmy], id: \.self) { step in
                         Toggle(isOn: Binding(
                             get: { mine.count(step) > 0 },
                             set: { on in if on != (mine.count(step) > 0) { table.act(.step(step), for: seat) } })
                         ) {
-                            Label { Text(step.title) } icon: { Image(systemName: step.icon) }
+                            IconRow(title: Text(step.title), icon: step.icon, color: step.color) { EmptyView() }
                         }
                         .toggleStyle(.check)
                     }
@@ -457,14 +450,6 @@ struct PointsView: View {
         .navigationTitle("Cards and points")
         .closeButton { dismiss() }
         .modifier(ErrorAlert())
-    }
-
-    private func label(_ step: StepKind, _ mine: VillageInfo) -> some View {
-        HStack {
-            Label { Text(step.title) } icon: { Image(systemName: step.icon) }
-            Spacer(minLength: 8)
-            Text(Int(mine.count(step)), format: .number).monospacedDigit().foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -491,16 +476,9 @@ struct RobberView: View {
 
     var body: some View {
         let robber = table.robber ?? last
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if let robber { steps(robber) } else { start }
-            }
-            .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+        TilePage(spacing: 10) {
+            if let robber { steps(robber) } else { start }
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("Robber")
         .proposes(pitch(robber), ready: victim != nil, close: "Close", check: check(robber))
         .modifier(ErrorAlert())
@@ -540,12 +518,8 @@ struct RobberView: View {
         let who = seat ?? table.running.first ?? table.mySeat
         if table.running.count > 1 {
             ColumnTitle(title: "Who moves it")
-            TileGrid {
-                ForEach(table.running, id: \.self) { one in
-                    ChoiceTile(table.name(one), picked: one == who) { seat = one }
-                }
-            }
-            .padding(.bottom, 10)
+            SeatTiles(seats: table.running, picked: who) { seat = $0 }
+                .padding(.bottom, 10)
         }
         ColumnTitle(title: "What happened")
         event(
@@ -717,7 +691,7 @@ struct DiscardView: View {
         let owes = table.robber.map { $0.owes[Int(seat)] } ?? 0
         let chosen = amounts.reduce(0, +)
         ResourceTable(sides: [
-            .init(title: "\(Int(chosen)) of \(Int(owes))") { i in
+            .init(title: Text("\(Int(chosen)) of \(Int(owes))")) { i in
                 let most = has.indices.contains(i) ? has[i] : 0
                 return ResourceTile(
                     resource: i, chosen: amounts[i], have: most, ready: amounts[i] < most && chosen < owes
@@ -803,12 +777,13 @@ struct BankruptView: View {
         let others = table.playing.filter { $0 != who }
         let taker = to.flatMap { others.contains($0) ? $0 : nil }
         Form {
+            if table.running.count > 1 {
+                Section("Who") { SeatTiles(seats: table.running, picked: who) { seat = $0 } }
+            }
             Section {
-                SeatPicker(title: "Who", seat: Binding(get: { who }, set: { seat = $0 }))
-                Picker("Gives everything to", selection: Binding(get: { taker }, set: { to = $0 })) {
-                    Text("Bank").tag(UInt8?.none)
-                    ForEach(others, id: \.self) { Text(verbatim: table.name($0)).tag(UInt8?.some($0)) }
-                }
+                SeatTiles(seats: [nil] + others.map(Optional.some), picked: taker) { to = $0 }
+            } header: {
+                Text("Gives everything to")
             } footer: {
                 Text("Whom they owe. Their houses and hotels are sold to the bank first, for half.")
             }

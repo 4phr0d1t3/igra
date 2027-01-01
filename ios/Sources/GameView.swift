@@ -286,10 +286,7 @@ struct PlayerPage: View {
                     let owned = estate.places(of: seat)
                     let cards = estate.cards(of: seat)
                     if !owned.isEmpty || cards > 0 {
-                        Section("Properties") {
-                            ForEach(owned, id: \.self) { PlaceRow(place: $0, deed: estate.deeds[Int($0)]) }
-                            if cards > 0 { JailRow(count: cards) }
-                        }
+                        Section("Properties") { PlaceTiles(estate: estate, places: owned, cards: cards) }
                     }
                 }
             }

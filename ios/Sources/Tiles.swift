@@ -46,15 +46,37 @@ struct MinusButton: View {
 
 /// Over a column of tiles.
 struct ColumnTitle: View {
-    let title: LocalizedStringKey
+    let title: Text
+
+    init(title: LocalizedStringKey) { self.init(Text(title)) }
+    init(_ title: Text) { self.title = title }
 
     var body: some View {
-        Text(title)
+        title
             .font(.headline)
             .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .padding(.leading, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A page of tiles, from the top: no wider than what is read at once.
+struct TilePage<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: spacing) { content }
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+        }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 }
 
@@ -64,47 +86,107 @@ struct SideTile: View {
     let color: Color
     /// Over its color, for those that share it.
     let symbol: String?
-    let title: Text
+    let title: String
     var note: Text?
-    var price: UInt32?
+    var amount: String?
+    /// What is built on it, on its color, darker: as in the player's cards.
+    var level: UInt8 = 0
+    /// Alone, all the way across: what its page is about.
+    var large = false
     var picked = false
     @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 60
+    /// A number and a house fit in it.
+    @ScaledMetric(relativeTo: .callout) private var built: CGFloat = 40
 
     var body: some View {
-        HStack(spacing: 8) {
+        let block = level > 0 ? built : 28
+        HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                title
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-                if let note { note.font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                WholeWords(text: title, fonts: large ? (.headline, .subheadline, .footnote) : (.subheadline, .footnote, .caption))
+                if let note { note.font(large ? .subheadline : .caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let price { Text(price, format: .number).font(.body.weight(.semibold)).monospacedDigit().layoutPriority(1) }
+            if let amount {
+                Text(verbatim: amount)
+                    .font((large ? Font.title : .body).weight(.semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .layoutPriority(1)
+            }
         }
         .foregroundStyle(Color.primary)
         .padding(.vertical, 8)
-        .padding(.horizontal, 10)
-        .padding(.leading, 28)
-        .frame(maxWidth: .infinity, minHeight: height)
+        .padding(.leading, block + (level > 0 ? 8 : 10))
+        .padding(.trailing, large ? 16 : 8)
+        .frame(maxWidth: .infinity, minHeight: large ? height * 1.2 : height)
         .background(alignment: .leading) {
             color
-                .frame(width: 28)
+                .frame(width: block)
                 .overlay {
-                    if let symbol { Image(systemName: symbol).font(.footnote).foregroundStyle(.black) }
+                    if level > 0 {
+                        Buildings(level: level, small: true)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.black.opacity(0.5))
+                    } else if let symbol {
+                        Image(systemName: symbol).font(.footnote).foregroundStyle(.black).accessibilityHidden(true)
+                    }
                 }
-                .accessibilityHidden(true)
         }
         .choice(picked)
     }
 }
 
+/// A name in one line, or two: smaller if a word doesn't fit, never cut with
+/// a hyphen.
+struct WholeWords: View {
+    let text: String
+    /// From the one it has if it fits.
+    let fonts: (Font, Font, Font)
+
+    var body: some View {
+        let lines = Self.halves(text)
+        ViewThatFits(in: .horizontal) {
+            Text(verbatim: text).font(fonts.0.weight(.semibold)).lineLimit(1)
+            if lines.count == 2 {
+                two(lines, fonts.0)
+                two(lines, fonts.1)
+                two(lines, fonts.2)
+                two(lines, .caption2).minimumScaleFactor(0.85)
+            } else {
+                Text(verbatim: text).font(fonts.0.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: text))
+    }
+
+    private func two(_ lines: [String], _ font: Font) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: lines[0]).lineLimit(1)
+            Text(verbatim: lines[1]).lineLimit(1)
+        }
+        .font(font.weight(.semibold))
+    }
+
+    /// Parted where the longest of the two is the shortest.
+    static func halves(_ text: String) -> [String] {
+        let words = text.split(separator: " ")
+        return (1..<max(words.count, 1))
+            .map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+            .min { max($0[0].count, $0[1].count) < max($1[0].count, $1[1].count) } ?? []
+    }
+}
+
 extension SideTile {
-    init(place: UInt8, names: [String], note: Text? = nil, price: UInt32? = nil, picked: Bool = false) {
+    init(
+        place: UInt8, names: [String], note: Text? = nil, amount: String? = nil, level: UInt8 = 0, large: Bool = false,
+        picked: Bool = false
+    ) {
         self.init(
-            color: Site.color(place), symbol: Site.symbol(place), title: Text(verbatim: Site.name(place, names)),
-            note: note, price: price, picked: picked)
+            color: Site.color(place), symbol: Site.symbol(place), title: Site.name(place, names), note: note,
+            amount: amount, level: level, large: large, picked: picked)
     }
 }
 
@@ -117,11 +199,29 @@ struct TileGrid<Content: View>: View {
     }
 }
 
+/// Players to choose one of them; no seat is the bank.
+struct SeatTiles: View {
+    @Environment(Tabletop.self) private var table
+    let seats: [UInt8?]
+    let picked: UInt8?
+    let choose: (UInt8?) -> Void
+
+    var body: some View {
+        TileGrid {
+            ForEach(seats, id: \.self) { seat in
+                ChoiceTile(table.name(seat), picked: seat == picked) { choose(seat) }
+            }
+        }
+    }
+}
+
 /// A player, or one of a detective's cards: a suspect with a line of their
 /// color, a weapon or a room under its drawing.
 struct ChoiceTile: View {
     let name: String
     let card: UInt8?
+    /// In place of the name, where it says the same.
+    let symbol: String?
     let picked: Bool
     /// It can be chosen now.
     let ready: Bool
@@ -129,9 +229,13 @@ struct ChoiceTile: View {
     @ScaledMetric(relativeTo: .subheadline) private var low: CGFloat = 46
     @ScaledMetric(relativeTo: .footnote) private var tall: CGFloat = 62
 
-    init(_ name: String, card: UInt8? = nil, picked: Bool, ready: Bool = true, action: @escaping () -> Void) {
+    init(
+        _ name: String, card: UInt8? = nil, symbol: String? = nil, picked: Bool, ready: Bool = true,
+        action: @escaping () -> Void
+    ) {
         self.name = name
         self.card = card
+        self.symbol = symbol
         self.picked = picked
         self.ready = ready
         self.action = action
@@ -145,7 +249,12 @@ struct ChoiceTile: View {
         let image = card.flatMap(Card.image)
         Button(action: action) {
             Group {
-                if let image {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.title2)
+                        .frame(maxWidth: .infinity, minHeight: low)
+                        .accessibilityLabel(Text(verbatim: name))
+                } else if let image {
                     VStack(spacing: 2) {
                         image.resizable().scaledToFit().frame(width: 28, height: 28).accessibilityHidden(true)
                         title.font(.footnote)

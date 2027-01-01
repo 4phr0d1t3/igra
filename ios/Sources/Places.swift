@@ -138,6 +138,16 @@ extension WorkKind {
         }
     }
 
+    /// Behind its icon.
+    var color: Color {
+        switch self {
+        case .build: .blue
+        case .sell: .gray
+        case .mortgage: .brown
+        case .redeem: .orange
+        }
+    }
+
     /// The bank pays the owner.
     var pays: Bool { self == .sell || self == .mortgage }
 
@@ -151,26 +161,11 @@ extension WorkKind {
     }
 }
 
-/// A place's color, or its symbol.
-struct Swatch: View {
-    let place: UInt8
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(Site.color(place))
-            .frame(width: 28, height: 28)
-            .overlay {
-                if let symbol = Site.symbol(place) {
-                    Image(systemName: symbol).font(.footnote).foregroundStyle(.white)
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 /// How many houses a place has, or its hotel.
 struct Buildings: View {
     let level: UInt8
+    /// A smaller house, where it is narrow.
+    var small = false
     /// The hotel's, our own drawing.
     @ScaledMetric(relativeTo: .callout) private var height: CGFloat = 20
 
@@ -180,9 +175,9 @@ struct Buildings: View {
         } else if level > 0 {
             // On the same baseline: the system centers a symbol with the
             // numbers, not with the whole line.
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: small ? 2 : 3) {
                 Text(Int(level), format: .number).monospacedDigit()
-                Image(systemName: "house.fill")
+                Image(systemName: "house.fill").font(small ? .footnote.weight(.semibold) : nil)
             }
             .font(.callout.weight(.semibold))
             .accessibilityElement(children: .ignore)
@@ -197,38 +192,6 @@ struct HotelIcon: View {
 
     var body: some View {
         Image("Hotel").resizable().scaledToFit().frame(height: height).accessibilityLabel("Hotel")
-    }
-}
-
-/// A place in a list: with its price while it is for sale, or its rent.
-struct PlaceRow: View {
-    @Environment(Store.self) private var store
-    @Environment(Tabletop.self) private var table
-    @Environment(Nav.self) private var nav
-    let place: UInt8
-    let deed: DeedInfo
-
-    var body: some View {
-        Button {
-            nav.sheet = .place(place)
-        } label: {
-            HStack(spacing: 12) {
-                Swatch(place: place)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: Site.name(place, table.placeNames)).foregroundStyle(Color.primary)
-                    if deed.level > 0 { Buildings(level: deed.level).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 8)
-                if deed.mortgaged {
-                    Text("Mortgaged").foregroundStyle(.secondary)
-                } else {
-                    // A utility's depends on the dice.
-                    Text(verbatim: deed.tag(place, price: store.places[Int(place)].price)).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -364,17 +327,9 @@ struct JailCard: View {
 }
 
 /// As a place's, for the cards to get out of jail.
-struct JailSwatch: View {
+enum JailSwatch {
     static let color = Color.orange
     static let symbol = "key.fill"
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(Self.color)
-            .frame(width: 28, height: 28)
-            .overlay { Image(systemName: Self.symbol).font(.footnote).foregroundStyle(.white) }
-            .accessibilityHidden(true)
-    }
 }
 
 extension Pitch {
@@ -561,13 +516,17 @@ struct RepairsView: View {
     @Environment(Tabletop.self) private var table
     @Environment(\.dismiss) private var dismiss
     let seat: UInt8
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 19
 
     var body: some View {
         let buildings = table.estate?.buildings(of: seat) ?? (houses: 0, hotels: 0)
         List {
             Section {
-                LabeledContent("Houses") { Text(buildings.houses, format: .number).monospacedDigit() }
-                LabeledContent("Hotels") { Text(buildings.hotels, format: .number).monospacedDigit() }
+                HStack(spacing: 24) {
+                    BuildingCount(count: buildings.houses, hotels: false)
+                    BuildingCount(count: buildings.hotels, hotels: true)
+                }
+                .font(.title3.weight(.semibold))
             } header: {
                 Text(verbatim: table.name(seat))
             }
@@ -580,7 +539,20 @@ struct RepairsView: View {
                         LabeledContent {
                             Text(total, format: .number).monospacedDigit().fontWeight(.semibold)
                         } label: {
-                            Text("\(Int(card.house)) per house, \(Int(card.hotel)) per hotel")
+                            // What each one costs: a number before would be how many.
+                            HStack(spacing: 20) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "house.fill")
+                                    Text(verbatim: "× \(card.house.formatted())")
+                                }
+                                HStack(spacing: 5) {
+                                    HotelIcon(height: height)
+                                    Text(verbatim: "× \(card.hotel.formatted())")
+                                }
+                            }
+                            .monospacedDigit()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(Int(card.house)) per house, \(Int(card.hotel)) per hotel")
                         }
                     }
                     .disabled(total == 0 || table.money(seat) < total)
@@ -589,6 +561,23 @@ struct RepairsView: View {
         }
         .navigationTitle(Text(Fee.repairs.title))
         .closeButton { dismiss() }
+    }
+}
+
+/// How many houses or hotels somebody has.
+private struct BuildingCount: View {
+    let count: UInt32
+    let hotels: Bool
+    @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 22
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(count, format: .number).monospacedDigit()
+            if hotels { HotelIcon(height: height) } else { Image(systemName: "house.fill") }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hotels ? "Hotels" : "Houses")
+        .accessibilityValue(Text(count, format: .number))
     }
 }
 
@@ -670,7 +659,7 @@ struct BuyView: View {
         Button {
             table.confirm(nav, .buy(place, store.places[Int(place)].price), by: seat) { pitch = offer(place) }
         } label: {
-            SideTile(place: place, names: table.placeNames, price: store.places[Int(place)].price)
+            SideTile(place: place, names: table.placeNames, amount: store.places[Int(place)].price.formatted())
         }
         .buttonStyle(.plain)
     }
@@ -681,26 +670,6 @@ struct BuyView: View {
                 gets: [Offer.Amount(resource: Thing.place(place), amount: 1)],
                 gives: Offer.money(store.places[Int(place)].price)),
             to: .bank, by: table.by(seat))
-    }
-}
-
-struct JailRow: View {
-    @Environment(Nav.self) private var nav
-    let count: Int
-
-    var body: some View {
-        Button {
-            nav.sheet = .jail
-        } label: {
-            HStack(spacing: 12) {
-                JailSwatch()
-                Text("Get out of jail card").foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                Text(count, format: .number).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -725,13 +694,40 @@ struct PlacesPage: View {
     @ViewBuilder
     private func section(_ title: Text, _ places: [UInt8], _ estate: EstateInfo, cards: Int) -> some View {
         if !places.isEmpty || cards > 0 {
-            Section {
-                ForEach(places, id: \.self) { PlaceRow(place: $0, deed: estate.deeds[Int($0)]) }
-                if cards > 0 { JailRow(count: cards) }
-            } header: {
-                title
+            Section { PlaceTiles(estate: estate, places: places, cards: cards) } header: { title }
+        }
+    }
+}
+
+/// What the bank or a player has on the board, in the same tiles as where it
+/// is bought: touching one opens its card.
+struct PlaceTiles: View {
+    @Environment(Store.self) private var store
+    @Environment(Tabletop.self) private var table
+    @Environment(Nav.self) private var nav
+    let estate: EstateInfo
+    let places: [UInt8]
+    let cards: Int
+
+    var body: some View {
+        LazyVGrid(columns: MyPlaces.columns, spacing: 10) {
+            ForEach(places, id: \.self) { place in
+                let deed = estate.deeds[Int(place)]
+                opens(.place(place), SideTile(
+                    place: place, names: table.placeNames, note: deed.mortgaged ? Text("Mortgaged") : nil,
+                    amount: deed.mortgaged ? nil : deed.tag(place, price: store.places[Int(place)].price), level: deed.level))
+            }
+            if cards > 0 {
+                opens(.jail, SideTile(
+                    color: JailSwatch.color, symbol: JailSwatch.symbol, title: String(localized: "Get out of jail card"),
+                    amount: cards.formatted()))
             }
         }
+        .looseRow()
+    }
+
+    private func opens(_ sheet: Sheet, _ tile: SideTile) -> some View {
+        Button { nav.sheet = sheet } label: { tile }.buttonStyle(.plain)
     }
 }
 
@@ -772,7 +768,7 @@ struct PlaceView: View {
                         NavigationLink {
                             RentView(place: place)
                         } label: {
-                            row(table.runs(owner) ? "Charge rent" : "Pay rent", "banknote", deed.tag(place, price: 0))
+                            row(table.runs(owner) ? "Charge rent" : "Pay rent", "banknote", .green, deed.tag(place, price: 0))
                         }
                     }
                 }
@@ -820,18 +816,20 @@ struct PlaceView: View {
                         pitch = Pitch(offer: Offer(gets: deedOnly, gives: Offer.money(info.price)), to: .bank)
                     }
                 } label: {
-                    row("Buy", "cart", info.price.formatted())
+                    row("Buy", "cart", .blue, info.price.formatted())
                 }
                 if !table.isGuest {
                     Button {
                         pitch = Pitch(offer: Offer(gets: Offer.money(info.price), gives: deedOnly), by: .bank)
                     } label: {
-                        row("Sell to a player", "person", info.price.formatted())
+                        row("Sell to a player", "person.fill", .green, info.price.formatted())
                     }
-                    Button("Auction", systemImage: "megaphone") {
+                    Button {
                         table.startAuction(place)
                         nav.close(.game)
                         nav.sheet = nil
+                    } label: {
+                        row("Auction", "megaphone.fill", .orange, enabled: table.auction == nil)
                     }
                     .disabled(table.auction != nil)
                 }
@@ -852,7 +850,9 @@ struct PlaceView: View {
                     NavigationLink {
                         HousesView(place: place)
                     } label: {
-                        row(WorkKind.build.title, WorkKind.build.icon, info.house.formatted())
+                        row(
+                            WorkKind.build.title, WorkKind.build.icon, WorkKind.build.color, info.house.formatted(),
+                            enabled: table.money(owner) >= info.house)
                     }
                     .disabled(table.money(owner) < info.house)
                 }
@@ -871,7 +871,9 @@ struct PlaceView: View {
                         }
                     } label: {
                         // + if the owner gets it from the bank.
-                        row(work.title, work.icon, (work.pays ? "+" : "") + work.amount(info).formatted())
+                        row(
+                            work.title, work.icon, work.color, (work.pays ? "+" : "") + work.amount(info).formatted(),
+                            enabled: work.pays || table.money(owner) >= work.amount(info))
                     }
                     .disabled(!work.pays && table.money(owner) < work.amount(info))
                 }
@@ -881,13 +883,14 @@ struct PlaceView: View {
         }
     }
 
-    /// With the money at the end.
-    private func row(_ title: LocalizedStringKey, _ icon: String, _ amount: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer(minLength: 8)
-            Text(verbatim: amount).monospacedDigit()
+    /// As the bank's, with the money at the end.
+    private func row(
+        _ title: LocalizedStringKey, _ icon: String, _ color: Color, _ amount: String = "", enabled: Bool = true
+    ) -> some View {
+        IconRow(title: Text(title), icon: icon, color: color) {
+            Text(verbatim: amount).monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.primary)
         }
+        .opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -898,6 +901,8 @@ struct DeedCard: View {
     @Environment(Tabletop.self) private var table
     let place: UInt8
     let deed: DeedInfo
+    /// The hotel's, as tall as the houses.
+    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 15
 
     private var info: PlaceInfo { store.places[Int(place)] }
 
@@ -915,24 +920,51 @@ struct DeedCard: View {
             VStack(spacing: 8) {
                 ForEach(lines.indices, id: \.self) { i in
                     let now = i == current
-                    line(lines[i].0, (info.group == Site.utilities ? "× " : "") + lines[i].1.formatted())
+                    line((info.group == Site.utilities ? "× " : "") + lines[i].1.formatted()) { title(i) }
                         .fontWeight(now ? .bold : nil)
                         .foregroundStyle(now || current == nil ? Color.primary : Color.secondary)
                         .accessibilityAddTraits(now ? .isSelected : [])
                 }
                 Divider()
-                line("Price", info.price.formatted())
-                if info.house > 0 { line("Each building", info.house.formatted()) }
-                line("Mortgage value", info.mortgage.formatted())
+                line(info.price.formatted()) { Text("Price") }
+                if info.house > 0 {
+                    line(info.house.formatted()) {
+                        HStack(spacing: 2) {
+                            Text(verbatim: "+")
+                            Image(systemName: "house.fill").font(.footnote)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Each building")
+                    }
+                }
+                line(info.mortgage.formatted()) { Text("Mortgage value") }
             }
             .font(.subheadline)
             .padding(16)
         }
     }
 
-    private func line(_ title: LocalizedStringKey, _ amount: String) -> some View {
+    /// What each rent is for: with buildings, as many as there are.
+    @ViewBuilder
+    private func title(_ i: Int) -> some View {
+        if info.house > 0 && i > 1 {
+            HStack(spacing: 3) {
+                if i - 1 < Int(Site.hotel) {
+                    ForEach(1..<i, id: \.self) { _ in Image(systemName: "house.fill").font(.footnote) }
+                } else {
+                    HotelIcon(height: height)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(lines[i].0)
+        } else {
+            Text(lines[i].0)
+        }
+    }
+
+    private func line(_ amount: String, @ViewBuilder title: () -> some View) -> some View {
         HStack {
-            Text(title)
+            title()
             Spacer(minLength: 8)
             Text(verbatim: amount).monospacedDigit()
         }
@@ -982,21 +1014,20 @@ struct RentView: View {
     var body: some View {
         List {
             if let pitch {
+                let charges = pitch.offer.gives.isEmpty
                 Section {
-                    HStack(spacing: 12) {
-                        Swatch(place: place)
-                        Text(verbatim: Site.name(place, table.placeNames)).font(.headline)
-                    }
-                    if isUtility {
+                    SideTile(
+                        place: place, names: table.placeNames, note: Text(charges ? charge : pay),
+                        amount: table.text(charges ? pitch.offer.gets : pitch.offer.gives), large: true
+                    )
+                    .accessibilityElement(children: .combine)
+                    .looseRow()
+                }
+                if isUtility {
+                    Section {
                         Picker("Dice", selection: $dice) {
                             ForEach(2...12, id: \.self) { n in Text(n, format: .number).tag(UInt32(n)) }
                         }
-                    }
-                    LabeledContent(pitch.offer.gives.isEmpty ? charge : pay) {
-                        Text(verbatim: table.text(pitch.offer.gives.isEmpty ? pitch.offer.gets : pitch.offer.gives))
-                            .font(.largeTitle.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.primary)
                     }
                 }
                 CloseRows(pitch: pitch)
@@ -1065,7 +1096,6 @@ struct HousesView: View {
                 } take: {
                     picked = even(levels, i, levels[i] - 1)
                 }
-                .frame(minHeight: 92, idealHeight: 92, maxHeight: 130)
             }
         }
         .padding(.horizontal, 16)
@@ -1096,35 +1126,49 @@ private struct HouseTile: View {
     let ready: Bool
     let add: () -> Void
     let take: () -> Void
-    @ScaledMetric(relativeTo: .title2) private var height: CGFloat = 26
+    @Environment(\.dynamicTypeSize) private var size
+    /// What is new is not told only by its color.
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var plain
+    /// The hotel's, our own drawing.
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 19
+
+    /// Its color, at its side.
+    private static let block: CGFloat = 28
+    /// What the minus takes, with the room around it.
+    private static let minus: CGFloat = 48
 
     var body: some View {
         let picked = level > now
-        let name = Text(verbatim: Site.name(place, table.placeNames))
+        let name = Site.name(place, table.placeNames)
+        // With the largest texts they don't fit side by side.
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 6))
         ZStack(alignment: .leading) {
             // Not disabled: the system would fade what is already chosen.
             Button { if ready { add() } } label: {
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 5).fill(Site.color(place)).frame(width: 18, height: 18)
-                        name.font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                    }
+                layout {
+                    WholeWords(text: name, fonts: (.subheadline, .footnote, .caption))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // As wide without the minus: once it comes, the name
+                        // moves, but doesn't go to another line.
+                        .padding(.trailing, picked ? 0 : Self.minus)
                     buildings
                 }
                 .foregroundStyle(Color.primary)
                 .opacity(ready || picked ? 1 : 0.45)
-                .padding(8)
-                // In the middle of what the minus leaves free.
-                .padding(.leading, picked ? 44 : 0)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, Self.block + 10 + (picked ? Self.minus : 0))
+                .padding(.trailing, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                .background(alignment: .leading) { Site.color(place).frame(width: Self.block) }
                 .choice(picked)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(name)
+            .accessibilityLabel(Text(verbatim: name))
             .accessibilityValue(Text(verbatim: said))
             .accessibilityAddTraits(picked ? .isSelected : [])
             .accessibilityRespondsToUserInteraction(ready)
-            if picked { MinusButton(name: name, action: take) }
+            if picked { MinusButton(name: Text(verbatim: name), action: take).padding(.leading, Self.block) }
         }
         .animation(calm ? nil : .snappy, value: level)
         .sensoryFeedback(.selection, trigger: level)
@@ -1134,28 +1178,27 @@ private struct HouseTile: View {
         level < Int(Site.hotel) ? "\(String(localized: "Houses")): \(level)" : String(localized: "Hotel")
     }
 
-    @ViewBuilder
+    /// The four houses, and the hotel that takes their place.
     private var buildings: some View {
-        if level >= Int(Site.hotel) {
-            tint(HotelIcon(height: height), new: now < level)
-        } else {
-            HStack(spacing: 7) {
-                ForEach(0..<4, id: \.self) { i in
-                    let icon = Image(systemName: "house.fill").font(.title2)
-                    if i < level { tint(icon, new: i >= now) } else { icon.opacity(0.2) }
-                }
+        HStack(spacing: 3) {
+            ForEach(1...4, id: \.self) { i in
+                slot(Image(systemName: "house.fill").font(.body), filled: i <= level && level < Int(Site.hotel), new: i > now)
             }
-            .frame(height: height)
+            slot(HotelIcon(height: height), filled: level >= Int(Site.hotel), new: now < Int(Site.hotel))
         }
     }
 
-    /// The app's color, darker where the background is light.
+    /// In the app's color what is new, darker where the background is light;
+    /// faded what it doesn't have.
     @ViewBuilder
-    private func tint(_ icon: some View, new: Bool) -> some View {
-        if new {
-            icon.foregroundStyle(store.accent).brightness(scheme == .dark ? 0 : -0.35)
-        } else {
+    private func slot(_ icon: some View, filled: Bool, new: Bool) -> some View {
+        if filled && new {
             icon
+                .foregroundStyle(store.accent)
+                .brightness(scheme == .dark ? 0 : -0.35)
+                .overlay(alignment: .bottom) { if plain { Capsule().frame(height: 2).offset(y: 5) } }
+        } else {
+            icon.opacity(filled ? 1 : 0.45)
         }
     }
 }
@@ -1171,10 +1214,10 @@ struct JailView: View {
         List {
             if let estate = table.estate {
                 Section {
-                    count(Text("Bank"), estate.cardsLeft)
+                    count(table.name(nil), "building.columns", estate.cardsLeft)
                     ForEach(table.players.indices, id: \.self) { i in
                         if estate.cards(of: UInt8(i)) > 0 {
-                            count(Text(verbatim: table.players[i]), estate.cards(of: UInt8(i)))
+                            count(table.players[i], "person", estate.cards(of: UInt8(i)))
                         }
                     }
                 } footer: {
@@ -1182,13 +1225,19 @@ struct JailView: View {
                 }
                 Section {
                     if estate.cards(of: table.mySeat) > 0 {
-                        Button("Use it", systemImage: "lock.open") {
+                        Button {
                             table.confirm(nav, .jail(use: true)) { pitch = .useJail }
+                        } label: {
+                            IconRow(title: Text("Use it"), icon: "lock.open.fill", color: JailSwatch.color) { EmptyView() }
                         }
                     }
                     if estate.cardsLeft > 0 {
-                        Button("Take one from the bank", systemImage: "key") {
+                        Button {
                             table.confirm(nav, .jail(use: false)) { pitch = .takeJail }
+                        } label: {
+                            IconRow(title: Text("Take one from the bank"), icon: JailSwatch.symbol, color: JailSwatch.color) {
+                                EmptyView()
+                            }
                         }
                     }
                 }
@@ -1201,8 +1250,16 @@ struct JailView: View {
         }
     }
 
-    private func count(_ who: Text, _ n: Int) -> some View {
-        LabeledContent { Text(n, format: .number).monospacedDigit() } label: { who }
+    private func count(_ who: String, _ icon: String, _ n: Int) -> some View {
+        LabeledContent {
+            HStack(spacing: 5) {
+                Text(n, format: .number).monospacedDigit()
+                Image(systemName: JailSwatch.symbol).font(.footnote).accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
+        } label: {
+            Label { Text(verbatim: who) } icon: { Image(systemName: icon) }
+        }
     }
 }
 
@@ -1222,42 +1279,43 @@ struct AuctionRows: View {
 
     var body: some View {
         Section("Auction going on") {
-            HStack(spacing: 12) {
-                Swatch(place: auction.place)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: Site.name(auction.place, table.placeNames)).font(.headline)
-                    if let by = auction.by {
-                        Text(verbatim: table.name(by)).foregroundStyle(.secondary)
-                    } else {
-                        Text("No bids yet").foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                SideTile(
+                    place: auction.place, names: table.placeNames,
+                    note: auction.by.map { Text(verbatim: table.name($0)) } ?? Text("No bids yet"),
+                    amount: auction.amount.formatted(), large: true
+                )
+                .accessibilityElement(children: .combine)
+                .animation(.default, value: auction.amount)
+                if table.running.count > 1 {
+                    VStack(spacing: 8) {
+                        ColumnTitle(title: "Bid for")
+                        SeatTiles(seats: table.running, picked: seat) { other = $0 }
                     }
                 }
-                Spacer(minLength: 8)
-                Text(auction.amount, format: .number)
-                    .font(.title.weight(.semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(.default, value: auction.amount)
-            }
-            SeatPicker(title: "Bid for", seat: Binding(get: { seat }, set: { other = $0 }))
-            HStack(spacing: 12) {
-                ForEach([UInt32(1), 10, 100], id: \.self) { more in
-                    Button {
-                        table.bid(auction.amount + more, for: seat)
-                    } label: {
-                        Text(verbatim: "+\(more)").monospacedDigit().onFill(.primary).frame(maxWidth: .infinity)
+                HStack(spacing: 12) {
+                    ForEach([UInt32(1), 10, 100], id: \.self) { more in
+                        Button {
+                            table.bid(auction.amount + more, for: seat)
+                        } label: {
+                            Text(verbatim: "+\(more)").monospacedDigit().onFill(.primary).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(auction.amount + more > table.money(seat))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .disabled(auction.amount + more > table.money(seat))
+                }
+                if !table.isGuest {
+                    Button { sell(auction) } label: { Text("Sold").onFill(.black).frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .disabled(auction.by == nil)
                 }
             }
-            if !table.isGuest {
-                Button { sell(auction) } label: { Text("Sold").onFill(.black).frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(.green)
-                    .disabled(auction.by == nil)
+            .controlSize(.large)
+            .looseRow()
+        }
+        if !table.isGuest {
+            Section {
                 Button("Cancel auction", role: .destructive) {
                     nav.ask = Ask(
                         title: String(localized: "Cancel auction"), message: Site.name(auction.place, table.placeNames),
